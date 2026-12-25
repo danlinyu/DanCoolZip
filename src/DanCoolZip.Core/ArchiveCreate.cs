@@ -6,9 +6,10 @@ public static partial class ArchiveEngine
 {
     public static void Create(string destination, IReadOnlyList<string> inputs, ArchiveKind kind,
         PackingLevel level, string? password = null, IProgress<ArchiveProgress>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default, int? threads = null)
     {
         token.ThrowIfCancellationRequested();
+        if (threads is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(threads));
         destination = Path.GetFullPath(destination);
         if (File.Exists(destination) || Directory.Exists(destination))
             throw new IOException("Destination already exists.");
@@ -103,6 +104,8 @@ public static partial class ArchiveEngine
                 EncryptHeaders = kind == ArchiveKind.SevenZip && !string.IsNullOrEmpty(password)
             };
             if (kind == ArchiveKind.Zip) compressor.CustomParameters.Add("cu", "on");
+            if (kind != ArchiveKind.Tar && threads.HasValue)
+                compressor.CustomParameters.Add("mt", threads.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
             compressor.Compressing += (_, e) => progress?.Report(new("Compressing files", e.PercentDone));
             var rootLength = Path.EndsInDirectorySeparator(root) ? root.Length : root.Length + 1;
             if (string.IsNullOrEmpty(password))

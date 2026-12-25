@@ -12,8 +12,8 @@ public static partial class ArchiveEngine
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(removals);
         token.ThrowIfCancellationRequested();
-        if (!archive.Format.Equals("ZIP", StringComparison.OrdinalIgnoreCase) || archive.Items.Any(x => x.Encrypted))
-            throw new InvalidOperationException("Only unencrypted ZIP archives can be edited.");
+        if (archive.IsSplit || !archive.Format.Equals("ZIP", StringComparison.OrdinalIgnoreCase) || archive.Items.Any(x => x.Encrypted))
+            throw new InvalidOperationException("Only single-file, unencrypted ZIP archives can be edited.");
         if (folder.Length > 0 && (folder.EndsWith('/') || SafeName(folder) != folder))
             throw new ArgumentException("Invalid target folder.", nameof(folder));
         var removed = removals.ToHashSet();

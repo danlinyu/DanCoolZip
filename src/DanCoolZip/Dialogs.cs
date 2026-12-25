@@ -48,6 +48,12 @@ internal static class Dialogs
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 20, 0, 0)
         };
+        var saved = new Button { Content = "Saved…", Margin = new Thickness(0, 0, 8, 0) };
+        saved.Click += (_, _) =>
+        {
+            if (PasswordWindow.Choose(window) is string value) entry.Password = value;
+        };
+        buttons.Children.Add(saved);
         buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) });
         var submit = new Button { Content = "Unlock", Style = (Style)owner.FindResource("Primary"), IsDefault = true };
         submit.Click += (_, _) => { if (entry.Password.Length > 0) window.DialogResult = true; };
@@ -55,6 +61,49 @@ internal static class Dialogs
         panel.Children.Add(buttons);
         window.Loaded += (_, _) => entry.Focus();
         return window.ShowDialog() == true ? entry.Password : null;
+    }
+
+    public static string? Master(Window owner, bool set, bool canRemove)
+    {
+        var panel = new StackPanel();
+        var window = Dialog(owner, "Master password", panel);
+        panel.Children.Add(new TextBlock
+        {
+            Text = set ? "Enter a new master password twice. If you forget it, you lose access to the saved passwords." : "Enter your master password to unlock saved passwords.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        var first = new PasswordBox { ToolTip = "Master password" };
+        var second = new PasswordBox { ToolTip = "Repeat password", Margin = new Thickness(0, 10, 0, 0) };
+        panel.Children.Add(first);
+        if (set) panel.Children.Add(second);
+        var error = new TextBlock { Margin = new Thickness(0, 8, 0, 8) };
+        panel.Children.Add(error);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        if (canRemove)
+        {
+            var remove = new Button { Content = "Remove master", Margin = new Thickness(0, 0, 8, 0) };
+            remove.Click += (_, _) =>
+            {
+                if (MessageBox.Show(window, "Keep Windows account protection only?", window.Title,
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                first.Clear();
+                window.DialogResult = true;
+            };
+            buttons.Children.Add(remove);
+        }
+        buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) });
+        var ok = new Button { Content = set ? "Save" : "Unlock", Style = (Style)owner.FindResource("Primary"), IsDefault = true };
+        ok.Click += (_, _) =>
+        {
+            if (first.Password.Length == 0) error.Text = "Enter a master password.";
+            else if (set && first.Password != second.Password) error.Text = "The two passwords differ.";
+            else window.DialogResult = true;
+        };
+        buttons.Children.Add(ok);
+        panel.Children.Add(buttons);
+        window.Loaded += (_, _) => first.Focus();
+        return window.ShowDialog() == true ? first.Password : null;
     }
 
     public static void Shortcuts(Window owner)
@@ -71,7 +120,7 @@ internal static class Dialogs
         (string, string)[] commands = [
             ("Open archive", "Ctrl + O"), ("New archive", "Ctrl + N"), ("Extract selection or all", "Ctrl + E"),
             ("Search all folders", "Ctrl + F"), ("Preview", "Space"), ("Open folder or preview", "Enter"),
-            ("Test archive", "Ctrl + T"), ("Add files to ZIP", "Insert"), ("Delete from ZIP", "Delete"),
+            ("Test archive", "Ctrl + T"), ("Scan archive", "Ctrl + Shift + S"), ("Image gallery", "Ctrl + G"), ("Add files to ZIP", "Insert"), ("Delete from ZIP", "Delete"),
             ("Copy path", "Ctrl + C"), ("Up one folder", "Backspace"), ("Go back", "Alt + Left"),
             ("Reload archive", "F5"), ("Close archive", "Ctrl + W"), ("Cancel or clear selection", "Esc") ];
         foreach (var (label, keys) in commands)

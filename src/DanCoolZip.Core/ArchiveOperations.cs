@@ -50,10 +50,12 @@ public static partial class ArchiveEngine
     {
         token.ThrowIfCancellationRequested();
         var file = new FileInfo(path);
-        using var guard = file.OpenRead();
+        var parts = DiscoverParts(file.FullName);
+        file = parts[0];
+        using var guard = new VolumeStream(parts);
         try
         {
-            using var reader = Reader(file.FullName, password);
+            using var reader = IsNumbered(file.FullName) ? VolumeReader(parts, password) : Reader(file.FullName, password);
             var items = new List<ArchiveItem>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -73,7 +75,13 @@ public static partial class ArchiveEngine
             CheckHeader(reader);
             RejectFileParents(names, files);
             string format = reader.Format == InArchiveFormat.SevenZip ? "7Z" : reader.Format.ToString().ToUpperInvariant();
-            return new ArchiveIndex(file, format, items);
+            if (!IsNumbered(file.FullName))
+            {
+                var volumes = reader.VolumeFileNames.Where(path => !path.Equals(file.FullName, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Select(path => new FileInfo(path));
+                parts = [file, .. volumes];
+            }
+            return new ArchiveIndex(file, format, items, parts);
         }
         catch (SharpSevenZipException ex) when (ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase))
         {
@@ -83,8 +91,9 @@ public static partial class ArchiveEngine
 
     internal static void EnsureUnchanged(ArchiveIndex archive)
     {
-        var file = new FileInfo(archive.FilePath);
-        if (!file.Exists || file.Length != archive.Length || file.LastWriteTimeUtc != archive.ModifiedUtc)
+        var current = archive.Numbered ? DiscoverParts(archive.FilePath) :
+            archive.Parts.Select(p => new FileInfo(p.FullName)).ToArray();
+        if (current.Length != archive.Parts.Length || current.Where((part, i) => part.FullName != archive.Parts[i].FullName || part.Length != archive.Parts[i].Length || part.LastWriteTimeUtc != archive.Parts[i].LastWriteTimeUtc).Any())
             throw new IOException("The archive changed. Open it again before continuing.");
     }
 
@@ -108,7 +117,7 @@ public static partial class ArchiveEngine
         EnsureUnchanged(archive);
         var item = archive.Items.Single(x => x.Id == id);
         if (item.IsFolder || item.Size > PreviewLimit) throw new InvalidOperationException("Preview files up to 16 MB.");
-        using var reader = Reader(archive.FilePath, password);
+        using var reader = Reader(archive, password);
         using var buffer = new MemoryStream((int)item.Size);
         ReadEntry(reader, item, buffer, token);
         return buffer.ToArray();
@@ -120,7 +129,7 @@ public static partial class ArchiveEngine
         token.ThrowIfCancellationRequested();
         using var guard = File.OpenRead(archive.FilePath);
         EnsureUnchanged(archive);
-        using var reader = Reader(archive.FilePath, password);
+        using var reader = Reader(archive, password);
         reader.Extracting += (_, e) => progress?.Report(new("Checking files", e.PercentDone));
         CheckHeader(reader);
         if (!reader.Check())
@@ -150,13 +159,14 @@ public static partial class ArchiveEngine
         bool shared = selected.All(x => x.Path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase) ||
             x.IsFolder && x.Path.Equals(root, StringComparison.OrdinalIgnoreCase));
         string stem = Path.GetFileNameWithoutExtension(archive.FilePath);
+        if (archive.Numbered) stem = Path.GetFileNameWithoutExtension(stem);
         string name = shared ? root : SafeName(string.IsNullOrWhiteSpace(stem) ? "Extracted" : stem);
         string stage = Path.Combine(destination, ".dancoolzip-" + Guid.NewGuid().ToString("N"));
-        var zone = ReadInternetZone(archive.FilePath);
+        var zone = archive.Parts.Select(part => ReadInternetZone(part.FullName)).FirstOrDefault(value => value != null);
         Directory.CreateDirectory(stage);
         try
         {
-            using var reader = Reader(archive.FilePath, password);
+            using var reader = Reader(archive, password);
             CheckHeader(reader);
             var directoryTimes = new List<(string Path, DateTime Modified)>();
             int last = -1;

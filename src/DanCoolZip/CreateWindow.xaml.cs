@@ -13,6 +13,8 @@ public partial class CreateWindow : Window
     public string Destination { get; private set; } = "";
     public ArchiveKind Kind => (ArchiveKind)Format.SelectedIndex;
     public PackingLevel Level => Kind == ArchiveKind.Tar ? PackingLevel.Store : (PackingLevel)Compression.SelectedIndex;
+    public int? ThreadLimit { get; private set; }
+    public long VolumeBytes { get; private set; }
     public string? Password => Protect.IsChecked == true ? First.Password : null;
 
     public CreateWindow(IEnumerable<string> initial)
@@ -80,7 +82,9 @@ public partial class CreateWindow : Window
 
     void FormatChanged(object sender, SelectionChangedEventArgs e)
     {
-        Protect.IsEnabled = Compression.IsEnabled = Kind != ArchiveKind.Tar;
+        Protect.IsEnabled = Compression.IsEnabled = Split.IsEnabled = Threads.IsEnabled = Kind != ArchiveKind.Tar;
+        SplitNote.Visibility = Split.IsEnabled ? Visibility.Visible : Visibility.Hidden;
+        if (!Split.IsEnabled) Split.SelectedIndex = Threads.SelectedIndex = 0;
         if (!Protect.IsEnabled) Protect.IsChecked = false;
         ProtectionChanged(sender, e);
     }
@@ -100,6 +104,38 @@ public partial class CreateWindow : Window
         };
     }
 
+    void SavedClick(object sender, RoutedEventArgs e)
+    {
+        if (PasswordWindow.Choose(this) is string password)
+            First.Password = Second.Password = password;
+    }
+
+    internal bool ReadLimits()
+    {
+        VolumeBytes = 0;
+        ThreadLimit = null;
+        if (Kind == ArchiveKind.Tar) return true;
+        if (!string.Equals(Split.Text.Trim(), "None", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!int.TryParse(Split.Text.Trim(), out int size) || size < 1)
+            {
+                Error.Text = "Enter a whole number of MiB or select None.";
+                return false;
+            }
+            VolumeBytes = size * 1048576L;
+        }
+        if (!string.Equals(Threads.Text.Trim(), "Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!int.TryParse(Threads.Text.Trim(), out int threads) || threads is < 1 or > 64)
+            {
+                Error.Text = "Choose Auto or enter a thread limit from 1 to 64.";
+                return false;
+            }
+            ThreadLimit = threads;
+        }
+        return true;
+    }
+
     void CreateClick(object sender, RoutedEventArgs e)
     {
         string name = FileName.Text.Trim();
@@ -113,6 +149,7 @@ public partial class CreateWindow : Window
             Error.Text = "Enter the same password twice.";
         else
         {
+            if (!ReadLimits()) return;
             if (!name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) name += extension;
             Destination = Path.Combine(Folder.Text, name);
             if (File.Exists(Destination) || Directory.Exists(Destination)) Error.Text = "That name already exists. Choose another.";

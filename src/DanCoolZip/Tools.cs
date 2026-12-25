@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using DanCoolZip.Core;
+using Microsoft.Win32;
+
+namespace DanCoolZip;
+
+public partial class MainWindow
+{
+    internal async Task LaunchAsync(string[] args)
+    {
+        if (args is ["--compress", ..] && args.Length > 1)
+        {
+            await NewAsync(args[1..]);
+            return;
+        }
+        if (args is not ["--open" or "--extract" or "--test" or "--scan" or "--repair", var path])
+        {
+            await ReceiveAsync(args);
+            return;
+        }
+        if (args[0] == "--repair") { await ChooseRepairAsync(path); return; }
+        var previous = browser;
+        await OpenAsync(path);
+        if (browser == null || browser == previous) return;
+        switch (args[0])
+        {
+            case "--extract": await ExtractToAsync(Path.GetDirectoryName(browser.Archive.FilePath)!); break;
+            case "--test": await TestAsync(); break;
+            case "--scan": await ScanAsync(); break;
+        }
+    }
+
+    private void ToolsClick(object sender, RoutedEventArgs e)
+    {
+        ToolsMenu.PlacementTarget = ToolsButton;
+        ToolsMenu.Placement = PlacementMode.Bottom;
+        ToolsMenu.IsOpen = true;
+    }
+
+    private void ToolsOpened(object sender, RoutedEventArgs e)
+    {
+        ScanItem.IsEnabled = browser != null && ScanButton.IsEnabled;
+        GalleryItem.IsEnabled = browser != null && GalleryButton.IsEnabled;
+        try
+        {
+            ExplorerItem.Header = ExplorerIntegration.IsInstalled(Environment.ProcessPath!) ?
+                "Remove Explorer integration…" : "Enable Explorer integration…";
+            ExplorerItem.IsEnabled = true;
+        }
+        catch (Exception ex) { ExplorerItem.IsEnabled = false; ExplorerItem.ToolTip = ex.Message; }
+    }
+
+    private void ExplorerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string path = Environment.ProcessPath!;
+            bool remove = ExplorerIntegration.IsInstalled(path);
+            string message = remove
+                ? "Remove DanCoolZip from the Explorer menu and the list of default apps for this Windows account?"
+                : $"Add DanCoolZip to the Explorer menu and the list of default apps for this Windows account? Keep this copy in place.\n\n{path}";
+            if (MessageBox.Show(this, message, "Explorer integration", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (remove) ExplorerIntegration.Remove();
+            else ExplorerIntegration.Install(path);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Explorer integration"); }
+    }
+
+    private void DefaultsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!ExplorerIntegration.IsInstalled(Environment.ProcessPath!))
+            {
+                MessageBox.Show(this, "Enable Explorer integration from Tools first.", "Default apps");
+                return;
+            }
+            Process.Start(new ProcessStartInfo("ms-settings:defaultapps?registeredAppUser=DanCoolZip") { UseShellExecute = true });
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Default apps"); }
+    }
+
+    private void PasswordsClick(object sender, RoutedEventArgs e) => PasswordWindow.Choose(this, false);
+
+    private async void RepairClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Choose a damaged ZIP", Filter = "ZIP archives|*.zip|All files|*.*" };
+        if (browser?.Archive is { Format: "ZIP", IsSplit: false } archive)
+            dialog.FileName = archive.FilePath;
+        if (dialog.ShowDialog(this) == true) await ChooseRepairAsync(dialog.FileName);
+    }
+
+    private async Task ChooseRepairAsync(string source)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save recovered files in a new ZIP",
+            FileName = Path.GetFileNameWithoutExtension(source) + ".repaired.zip",
+            InitialDirectory = Path.GetDirectoryName(source),
+            AddExtension = true,
+            DefaultExt = ".zip",
+            Filter = "ZIP archive|*.zip",
+            OverwritePrompt = false
+        };
+        while (dialog.ShowDialog(this) == true)
+        {
+            if (File.Exists(dialog.FileName))
+            {
+                MessageBox.Show(this, "Choose a new file name. Repair keeps existing files intact.", "Repair ZIP");
+                continue;
+            }
+            await RepairAsync(source, dialog.FileName);
+            return;
+        }
+    }
+
+    internal Task RepairAsync(string source, string destination) =>
+        RunAsync("Repairing ZIP", source, null, (_, progress, token) =>
+        {
+            var result = ArchiveEngine.RepairZip(source, destination, progress, token);
+            var restored = new Browser(ArchiveEngine.Open(result.FilePath));
+            return () =>
+            {
+                Display(restored, null);
+                SetStatus($"Recovered {result.Recovered:N0} files. Skipped {result.Skipped:N0} entries. Original unchanged.",
+                    Path.GetDirectoryName(result.FilePath));
+            };
+        });
+
+    private async void ScanClick(object sender, RoutedEventArgs e) => await ScanAsync();
+
+    internal Task ScanAsync()
+    {
+        if (browser == null) return Task.CompletedTask;
+        var archive = browser.Archive;
+        return RunAsync("Scanning with Windows antivirus", archive.FilePath, password, (key, progress, token) =>
+        {
+            var result = ArchiveEngine.Scan(archive, key, progress, token);
+            return () =>
+            {
+                if (result.BlockedPath == null)
+                {
+                    SetStatus(result.FilesScanned == 0 ? "No nonempty files to scan." :
+                        $"Scanned {result.FilesScanned:N0} files. Windows reported no threats.");
+                    return;
+                }
+                blocked = true;
+                AddButton.IsEnabled = GalleryButton.IsEnabled = PreviewButton.IsEnabled = false;
+                SetPreview(false);
+                RefreshSelection();
+                var reason = result.BlockedByPolicy ? "Windows policy blocked this file." : "Your antivirus flagged this file.";
+                MessageBox.Show(this, $"{reason}\n\n{result.BlockedPath}\n\nScanning stopped. Preview, editing and extraction are disabled for this archive.",
+                    "Archive blocked", MessageBoxButton.OK, MessageBoxImage.Warning);
+            };
+        });
+    }
+}

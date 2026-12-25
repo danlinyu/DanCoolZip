@@ -22,8 +22,25 @@
                         <TextBlock Text="DanCoolZip" Margin="9,0,0,0" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
-                <TextBlock x:Name="Caption" Margin="190,0" Style="{StaticResource Hint}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Caption" Margin="190,0,268,0" Style="{StaticResource Hint}" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="ToolsButton" Click="ToolsClick" Style="{StaticResource Quiet}" AutomationProperties.Name="Tools">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Tools" FontWeight="SemiBold"/>
+                            <TextBlock Style="{StaticResource Glyph}" Margin="7,0,0,0" FontSize="10" Text="&#xE70D;"/>
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="ToolsMenu" Opened="ToolsOpened" FontSize="14" MinWidth="245">
+                                <MenuItem Header="Repair ZIP…" Click="RepairClick"/>
+                                <MenuItem Header="Saved passwords…" Click="PasswordsClick"/>
+                                <MenuItem x:Name="ScanItem" Header="Scan archive" Click="ScanClick" InputGestureText="Ctrl+Shift+S"/>
+                                <MenuItem x:Name="GalleryItem" Header="Image gallery" Click="GalleryClick" InputGestureText="Ctrl+G"/>
+                                <Separator/>
+                                <MenuItem x:Name="ExplorerItem" Header="Explorer integration" Click="ExplorerClick"/>
+                                <MenuItem Header="Choose default apps…" Click="DefaultsClick"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <Button Style="{StaticResource Caption}" FontSize="16" Content="&#xE897;" ToolTip="Keyboard shortcuts  (F1)" AutomationProperties.Name="Keyboard shortcuts" Click="HelpClick"/>
                     <Button Style="{StaticResource Caption}" Content="&#xE921;" ToolTip="Minimize" AutomationProperties.Name="Minimize" Click="MinimizeClick"/>
                     <Button x:Name="MaximizeButton" Style="{StaticResource Caption}" Content="&#xE922;" ToolTip="Maximize or restore" AutomationProperties.Name="Maximize or restore" Click="MaximizeClick"/>
@@ -99,17 +116,23 @@
                     </Button>
                     <Border Style="{StaticResource Rule}"/>
                     <Button Style="{StaticResource Quiet}" x:Name="AddButton" Click="AddClick" ToolTip="Add files to an unencrypted ZIP  (Insert)" ToolTipService.ShowOnDisabled="True">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;"/><TextBlock Text="Add" Margin="8,0,0,0"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;"/><TextBlock x:Name="AddLabel" Text="Add" Margin="8,0,0,0"/></StackPanel>
                     </Button>
                     <Button Style="{StaticResource Quiet}" x:Name="DeleteButton" Click="DeleteClick" ToolTip="Delete from an unencrypted ZIP  (Delete)" ToolTipService.ShowOnDisabled="True">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE74D;"/><TextBlock Text="Delete" Margin="8,0,0,0"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE74D;"/><TextBlock x:Name="DeleteLabel" Text="Delete" Margin="8,0,0,0"/></StackPanel>
                     </Button>
                     <Border Style="{StaticResource Rule}"/>
                     <Button Style="{StaticResource Quiet}" Click="TestClick" ToolTip="Test archive integrity  (Ctrl+T)">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE73E;"/><TextBlock Text="Test" Margin="8,0,0,0"/></StackPanel>
                     </Button>
+                    <Button x:Name="ScanButton" Style="{StaticResource Quiet}" Click="ScanClick" ToolTip="Scan with your Windows antivirus  (Ctrl+Shift+S)" AutomationProperties.Name="Scan archive">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xEA18;"/><TextBlock x:Name="ScanLabel" Text="Scan" Margin="8,0,0,0"/></StackPanel>
+                    </Button>
                     <Button DockPanel.Dock="Right" x:Name="PreviewButton" Style="{StaticResource Quiet}" Click="PreviewClick" ToolTip="Toggle preview  (Space)">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8A1;"/><TextBlock Text="Preview" Margin="8,0,0,0"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8A1;"/><TextBlock x:Name="PreviewLabel" Text="Preview" Margin="8,0,0,0"/></StackPanel>
+                    </Button>
+                    <Button DockPanel.Dock="Right" x:Name="GalleryButton" Style="{StaticResource Quiet}" Click="GalleryClick" ToolTip="Image gallery  (Ctrl+G)" AutomationProperties.Name="Image gallery" ToolTipService.ShowOnDisabled="True">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xEB9F;"/><TextBlock x:Name="GalleryLabel" Text="Gallery" Margin="8,0,0,0"/></StackPanel>
                     </Button>
                 </DockPanel>
             </Border>

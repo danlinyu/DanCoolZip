@@ -13,7 +13,7 @@ namespace DanCoolZip;
 
 public partial class MainWindow : Window
 {
-    const string Extensions = "*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.xz;*.bz2;*.cab;*.iso;*.jar;*.apk;*.wim;*.zipx;*.001";
+    const string Extensions = "*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.xz;*.bz2;*.cab;*.iso;*.jar;*.apk;*.wim;*.zipx;*.001;*.z01";
     readonly RecentArchives recent;
     readonly Stack<Node> history = [];
     readonly SemaphoreSlim reader = new(1);
@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     CancellationTokenSource? job;
     CancellationTokenSource? preview;
     bool changingFolder;
+    bool blocked;
 
     public MainWindow() : this(true) { }
 
@@ -43,7 +44,7 @@ public partial class MainWindow : Window
             Loaded += async (_, _) =>
             {
                 var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
-                if (paths.Length > 0) await ReceiveAsync(paths);
+                if (paths.Length > 0) await LaunchAsync(paths);
             };
     }
 
@@ -57,6 +58,8 @@ public partial class MainWindow : Window
     void FitPanels()
     {
         bool small = ActualHeight < 610;
+        ScanLabel.Visibility = PreviewLabel.Visibility = GalleryLabel.Visibility = Visible(ActualWidth >= 930);
+        AddLabel.Visibility = DeleteLabel.Visibility = Visible(ActualWidth >= 815);
         HomeArt.Height = recent.Paths.Count == 0 ? (small ? 112 : 146) : (small ? 65 : 103);
         Recents.MaxHeight = small ? 42 : 126;
         Inspector.Width = Math.Clamp(ActualWidth * .27, 218, 360);
@@ -130,6 +133,7 @@ public partial class MainWindow : Window
     void Display(Browser next, string? key, string folder = "")
     {
         browser = next;
+        blocked = false;
         password = key;
         current = null;
         history.Clear();
@@ -140,8 +144,11 @@ public partial class MainWindow : Window
         Title = Caption.Text + " · DanCoolZip";
         Tree.ItemsSource = new[] { next.Root };
         AddButton.IsEnabled = next.Editable;
+        GalleryButton.IsEnabled = next.Images.Any();
+        ScanButton.IsEnabled = next.FileCount > 0;
+        PreviewButton.IsEnabled = true;
         Uncompressed.Text = $"{Node.FormatSize(next.Size)} unpacked";
-        Compressed.Text = $"{next.Archive.Format}  ·  {Node.FormatSize(next.Archive.Length)}";
+        Compressed.Text = $"{next.Archive.Format}{(next.Archive.IsSplit ? " split" : "")}  ·  {Node.FormatSize(next.Archive.Length)}";
         Ratio.Value = next.Size == 0 ? 0 : Math.Min(100, next.Archive.Length * 100.0 / next.Size);
         Ratio.ToolTip = next.Size == 0 ? "Empty" : $"{1.0 - next.Archive.Length / (double)next.Size:P1} space saved";
         Totals.Text = $"{next.FileCount:N0} {(next.FileCount == 1 ? "file" : "files")}    {next.FolderCount:N0} {(next.FolderCount == 1 ? "folder" : "folders")}";
@@ -252,8 +259,8 @@ public partial class MainWindow : Window
     {
         if (browser == null) return;
         int count = Files.SelectedItems.Count;
-        DeleteButton.IsEnabled = browser.Editable && count > 0;
-        ExtractButton.IsEnabled = browser.Archive.Items.Count > 0;
+        DeleteButton.IsEnabled = !blocked && browser.Editable && count > 0;
+        ExtractButton.IsEnabled = !blocked && browser.Archive.Items.Count > 0;
         ExtractLabel.Text = count == 0 ? "Extract all" : "Extract selected";
         SetStatus(count > 0 ? $"{count:N0} selected" : Query.Text.Length > 0
             ? $"{Files.Items.Count:N0} matches" : $"{Files.Items.Count:N0} {(Files.Items.Count == 1 ? "item" : "items")}");
@@ -262,6 +269,7 @@ public partial class MainWindow : Window
 
     void SetStatus(string text, string? path = null)
     {
+        if (blocked && browser != null) { text = "Antivirus blocked this archive."; path = null; }
         extracted = path;
         ShowResult.Visibility = Visible(path != null);
         Status.Text = text;
@@ -332,11 +340,13 @@ public partial class MainWindow : Window
                 case Key.W: HomeClick(sender, e); break;
                 case Key.F when browser != null: Query.Focus(); Query.SelectAll(); break;
                 case Key.E when browser != null && ExtractButton.IsEnabled: ExtractClick(sender, e); break;
+                case Key.G when browser != null && GalleryButton.IsEnabled: GalleryClick(sender, e); break;
                 case Key.T when browser != null: TestClick(sender, e); break;
                 case Key.C when Files.IsKeyboardFocusWithin: CopyPathClick(sender, e); break;
                 default: return;
             }
         }
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.S && browser != null) ScanClick(sender, e);
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Left) BackClick(sender, e);
         else if (key == Key.F1) HelpClick(sender, e);
         else if (key == Key.Escape && browser != null)

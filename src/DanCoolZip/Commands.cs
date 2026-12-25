@@ -2,7 +2,6 @@ using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using DanCoolZip.Core;
 using Microsoft.Win32;
 
@@ -17,7 +16,7 @@ public partial class MainWindow
         preview?.Cancel();
         using var active = new CancellationTokenSource();
         job = active;
-        Workspace.IsEnabled = Home.IsEnabled = false;
+        ToolsButton.IsEnabled = Workspace.IsEnabled = Home.IsEnabled = false;
         Busy.Visibility = Visibility.Visible;
         JobTitle.Text = title;
         JobDetail.Text = Path.GetFileName(path);
@@ -62,7 +61,7 @@ public partial class MainWindow
         {
             job = null;
             Busy.Visibility = Visibility.Collapsed;
-            Workspace.IsEnabled = Home.IsEnabled = true;
+            ToolsButton.IsEnabled = Workspace.IsEnabled = Home.IsEnabled = true;
             if (browser != null)
             {
                 Files.Focus();
@@ -88,10 +87,16 @@ public partial class MainWindow
         var destination = dialog.Destination;
         var format = dialog.Kind;
         var level = dialog.Level;
+        var volume = dialog.VolumeBytes;
+        var threads = dialog.ThreadLimit;
         await RunAsync("Creating archive", destination, dialog.Password, (key, progress, token) =>
         {
-            ArchiveEngine.Create(destination, paths, format, level, key, progress, token);
-            var created = new Browser(ArchiveEngine.Open(destination, key));
+            string first = destination;
+            if (volume > 0)
+                first = ArchiveEngine.CreateSplit(destination, paths, format, level, volume, key, progress, token, threads);
+            else
+                ArchiveEngine.Create(destination, paths, format, level, key, progress, token, threads);
+            var created = new Browser(ArchiveEngine.Open(first, key));
             return () =>
             {
                 Display(created, key);
@@ -113,6 +118,7 @@ public partial class MainWindow
 
     internal Task ExtractToAsync(string parent)
     {
+        if (blocked) return Task.CompletedTask;
         var archive = browser!.Archive;
         var ids = Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
         return RunAsync("Extracting files", archive.FilePath, password, (key, progress, token) =>
@@ -136,14 +142,14 @@ public partial class MainWindow
 
     async void AddClick(object sender, RoutedEventArgs e)
     {
-        if (browser?.Editable != true) return;
+        if (blocked || browser?.Editable != true) return;
         var picker = new OpenFileDialog { Title = "Add files to " + current!.Name, Multiselect = true };
         if (picker.ShowDialog(this) == true) await EditAsync(picker.FileNames, []);
     }
 
     async void DeleteClick(object sender, RoutedEventArgs e)
     {
-        if (browser?.Editable != true || Files.SelectedItems.Count == 0) return;
+        if (blocked || browser?.Editable != true || Files.SelectedItems.Count == 0) return;
         var ids = Browser.GetIds(Files.SelectedItems.Cast<Node>());
         string question = $"Permanently remove {ids.Count:N0} {(ids.Count == 1 ? "entry" : "entries")} from {browser.Root.Name}?";
         if (MessageBox.Show(this, question, "Delete from ZIP", MessageBoxButton.YesNo,
@@ -171,6 +177,7 @@ public partial class MainWindow
 
     internal void SetPreview(bool enabled)
     {
+        if (enabled && blocked) return;
         Inspector.Visibility = Visible(enabled);
         PreviewButton.Background = enabled ? (Brush)FindResource("Tint") : Brushes.Transparent;
         PreviewButton.Foreground = (Brush)FindResource(enabled ? "Accent" : "Ink");
@@ -231,7 +238,7 @@ public partial class MainWindow
             request.Token.ThrowIfCancellationRequested();
             if (node.Image)
             {
-                var image = await Task.Run(() => LoadImage(data));
+                var image = await Task.Run(() => ImagePreview.Decode(data, 900));
                 request.Token.ThrowIfCancellationRequested();
                 Picture.Source = image;
             }
@@ -266,22 +273,5 @@ public partial class MainWindow
     {
         password = Dialogs.Password(this, browser!.Archive.FilePath, false);
         if (password != null) UpdateInspector();
-    }
-
-    static BitmapImage LoadImage(byte[] data)
-    {
-        using var source = new MemoryStream(data);
-        var header = BitmapFrame.Create(source, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-        if ((long)header.PixelWidth * header.PixelHeight > 50_000_000)
-            throw new InvalidDataException("Image exceeds 50 megapixels.");
-        source.Position = 0;
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = Math.Min(900, header.PixelWidth);
-        image.StreamSource = source;
-        image.EndInit();
-        image.Freeze();
-        return image;
     }
 }

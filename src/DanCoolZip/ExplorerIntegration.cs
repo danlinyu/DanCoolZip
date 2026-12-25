@@ -1,0 +1,141 @@
+using System.IO;
+using Microsoft.Win32;
+using System.Runtime.InteropServices;
+
+namespace DanCoolZip;
+
+internal static class ExplorerIntegration
+{
+    private const string ProgId = "DanCoolZip.Archive";
+    private const string Capabilities = @"Software\DanCoolZip\Capabilities";
+    private const string Registered = @"Software\RegisteredApplications";
+    private const string Classes = @"Software\Classes\";
+    private static readonly string[] Extensions =
+        [".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".cab", ".iso", ".jar", ".apk", ".wim", ".zipx", ".001", ".z01"];
+
+    internal static void Install(string exePath)
+    {
+        Install(Registry.CurrentUser, exePath);
+        SendToShortcut(exePath);
+        NotifyAssociationsChanged();
+    }
+
+    internal static void Remove()
+    {
+        Remove(Registry.CurrentUser);
+        SendToShortcut(null);
+        NotifyAssociationsChanged();
+    }
+
+    internal static bool IsInstalled(string exePath) => IsInstalled(Registry.CurrentUser, exePath);
+
+    // A Send To shortcut passes the whole selection to one Create window.
+    private static void SendToShortcut(string? exePath)
+    {
+        string folder = Environment.GetFolderPath(Environment.SpecialFolder.SendTo);
+        if (string.IsNullOrEmpty(folder)) return;
+        string path = Path.Combine(folder, "DanCoolZip.lnk");
+        var type = Type.GetTypeFromProgID("WScript.Shell");
+        if (type == null) return;
+        dynamic shell = Activator.CreateInstance(type)!;
+        dynamic link = shell.CreateShortcut(path);
+        if (File.Exists(path) && (string)link.Description != "Compress with DanCoolZip") return;
+        if (exePath == null)
+        {
+            File.Delete(path);
+            return;
+        }
+        link.TargetPath = exePath;
+        link.Description = "Compress with DanCoolZip";
+        link.Arguments = "--compress";
+        link.WorkingDirectory = Path.GetDirectoryName(exePath);
+        link.IconLocation = exePath + ",0";
+        link.Save();
+    }
+
+    // root is HKCU in production; tests can supply a temporary key instead.
+    internal static void Install(RegistryKey root, string exePath)
+    {
+        foreach (var entry in RegistryPlan(exePath))
+        {
+            using var key = root.CreateSubKey(entry.Path);
+            key.SetValue(entry.Name, entry.Value, RegistryValueKind.String);
+        }
+    }
+
+    internal static bool IsInstalled(RegistryKey root, string exePath)
+    {
+        foreach (var entry in RegistryPlan(exePath))
+        {
+            using var key = root.OpenSubKey(entry.Path);
+            if (key?.GetValue(entry.Name) is not string value || value != entry.Value)
+                return false;
+        }
+        return true;
+    }
+
+    internal static void Remove(RegistryKey root)
+    {
+        foreach (var path in new[] { Classes + @"*\shell\DanCoolZip", Classes + @"Directory\shell\DanCoolZip", Classes + ProgId, @"Software\DanCoolZip\Capabilities" })
+            root.DeleteSubKeyTree(path, false);
+        using (var registered = root.OpenSubKey(Registered, true))
+            registered?.DeleteValue("DanCoolZip", false);
+        foreach (var extension in Extensions)
+        {
+            using var key = root.OpenSubKey(Classes + extension + @"\OpenWithProgids", true);
+            key?.DeleteValue(ProgId, false);
+        }
+    }
+
+    internal static IReadOnlyList<(string Path, string Name, string Value)> RegistryPlan(string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) || !Path.IsPathFullyQualified(exePath) || exePath.Contains('"'))
+            throw new ArgumentException("An absolute executable path without quotes is required.", nameof(exePath));
+        var entries = new List<(string Path, string Name, string Value)>();
+        void Add(string path, string name, string value) => entries.Add((path, name, value));
+        string Command(string action) => $"\"{exePath}\" {action} \"%1\"";
+        var archiveFilter = string.Join(" OR ", Extensions.Select(e => $"System.FileExtension:=\"{e}\""));
+        void Menu(string target, bool folder)
+        {
+            var menu = Classes + target + @"\shell\DanCoolZip";
+            Add(menu, "MUIVerb", "DanCoolZip");
+            Add(menu, "Icon", $"\"{exePath}\",0");
+            Add(menu, "SubCommands", "");
+            void Verb(string id, string label, string action, string? filter = null)
+            {
+                var path = menu + @"\shell\" + id;
+                Add(path, "MUIVerb", label);
+                Add(path, "MultiSelectModel", "Single");
+                if (filter != null) Add(path, "AppliesTo", filter);
+                Add(path + @"\command", "", Command(action));
+            }
+            Verb("01Compress", "Compress with DanCoolZip", "--compress");
+            if (folder) return;
+            Verb("02Open", "Open archive", "--open", archiveFilter);
+            Verb("03Extract", "Extract archive", "--extract", archiveFilter);
+            Verb("04Test", "Test archive", "--test", archiveFilter);
+            Verb("05Scan", "Scan archive", "--scan", archiveFilter);
+            Verb("06Repair", "Repair ZIP archive", "--repair", "System.FileExtension:=\".zip\"");
+        }
+        Menu("*", false);
+        Menu("Directory", true);
+        Add(Classes + ProgId, "", "DanCoolZip archive");
+        Add(Classes + ProgId + @"\DefaultIcon", "", $"\"{exePath}\",0");
+        Add(Classes + ProgId + @"\shell\open\command", "", Command("--open"));
+        Add(Capabilities, "ApplicationName", "DanCoolZip");
+        Add(Capabilities, "ApplicationDescription", "Open and manage archives with DanCoolZip.");
+        Add(Capabilities, "ApplicationIcon", $"\"{exePath}\",0");
+        Add(Registered, "DanCoolZip", Capabilities);
+        foreach (var extension in Extensions)
+        {
+            Add(Capabilities + @"\FileAssociations", extension, ProgId);
+            Add(Classes + extension + @"\OpenWithProgids", ProgId, "");
+        }
+        return entries;
+    }
+
+    private static void NotifyAssociationsChanged() => SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+}

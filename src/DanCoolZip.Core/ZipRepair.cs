@@ -1,0 +1,277 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.IO.Hashing;
+using System.Text;
+
+namespace DanCoolZip.Core;
+
+public sealed record ZipRepairResult(string FilePath, int Recovered, int Skipped);
+
+public static partial class ArchiveEngine
+{
+    public static ZipRepairResult RepairZip(string source, string destination,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        source = Path.GetFullPath(source);
+        destination = Path.GetFullPath(destination);
+        if (source.Equals(destination, StringComparison.OrdinalIgnoreCase) || File.Exists(destination) || Directory.Exists(destination))
+            throw new IOException("Choose a new file for the recovered ZIP.");
+        string folder = Path.GetDirectoryName(destination)!;
+        string stage = Path.Combine(folder, ".dancoolzip-" + Guid.NewGuid().ToString("N") + ".tmp");
+        string payload = stage + ".data";
+        int recovered = 0, skipped = 0;
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var explicitFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var buffer = new byte[131072];
+        using var input = File.OpenRead(source);
+        try
+        {
+            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
+            using (var reader = new BinaryReader(input, Encoding.UTF8, true))
+            {
+                while (FindRecord(input, buffer, false, token) == LocalHeader && input.Length - input.Position >= 30)
+                {
+                    long start = input.Position;
+                    token.ThrowIfCancellationRequested();
+                    var entry = ReadLocalEntry(reader, buffer, token);
+                    if (entry == null)
+                    {
+                        skipped++;
+                        input.Position = start + 4;
+                        continue;
+                    }
+                    var (name, directory, method, date, crc, compressed, size, dataStart, next) = entry;
+                    input.Position = next;
+                    if (name == null || files.Contains(name) || explicitFolders.Contains(name) ||
+                        !directory && folders.Contains(name) || Parents(name).Any(files.Contains))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    if (directory)
+                    {
+                        if (size != 0 || crc != 0) { skipped++; continue; }
+                        var dir = zip.CreateEntry(name + "/");
+                        if (date.HasValue) dir.LastWriteTime = date.Value;
+                        explicitFolders.Add(name);
+                        folders.Add(name);
+                        foreach (var parent in Parents(name)) folders.Add(parent);
+                        continue;
+                    }
+
+                    progress?.Report(new(name, (int)(100.0 * start / input.Length)));
+                    using var temp = new FileStream(payload, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                        81920, FileOptions.DeleteOnClose);
+                    try
+                    {
+                        input.Position = dataStart;
+                        using var bounded = new RepairInput(input, compressed);
+                        using var decoded = method == 8 ? new DeflateStream(bounded, CompressionMode.Decompress) : (Stream)bounded;
+                        var checksum = new Crc32();
+                        int n;
+                        while ((n = decoded.Read(buffer)) > 0)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (n > size - temp.Position) throw new InvalidDataException();
+                            checksum.Append(buffer.AsSpan(0, n));
+                            temp.Write(buffer, 0, n);
+                        }
+                        if (temp.Length != size || checksum.GetCurrentHashAsUInt32() != crc)
+                            throw new InvalidDataException();
+                    }
+                    catch (InvalidDataException)
+                    {
+                        skipped++;
+                        // A damaged compressed length may span the next local header.
+                        input.Position = dataStart;
+                        continue;
+                    }
+
+                    input.Position = next;
+                    var restored = zip.CreateEntry(name, CompressionLevel.Optimal);
+                    if (date.HasValue) restored.LastWriteTime = date.Value;
+                    temp.Position = 0;
+                    using var target = restored.Open();
+                    int read;
+                    while ((read = temp.Read(buffer)) > 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        target.Write(buffer, 0, read);
+                    }
+                    files.Add(name);
+                    foreach (var parent in Parents(name)) folders.Add(parent);
+                    recovered++;
+                }
+            }
+            if (recovered == 0) throw new InvalidDataException("No intact, unencrypted Stored or Deflate files were found.");
+            progress?.Report(new("Checking the recovered ZIP"));
+            var check = Open(stage, token: token);
+            Test(check, token: token);
+            var zone = ReadInternetZone(source);
+            if (zone != null) File.WriteAllBytes(stage + ":Zone.Identifier", zone);
+            token.ThrowIfCancellationRequested();
+            File.Move(stage, destination, false);
+            return new ZipRepairResult(destination, recovered, skipped);
+        }
+        finally { if (File.Exists(stage)) File.Delete(stage); }
+    }
+
+    private static IEnumerable<string> Parents(string path)
+    {
+        for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+            yield return path[..i];
+    }
+
+    private const uint LocalHeader = 0x04034b50, Descriptor = 0x08074b50, CentralHeader = 0x02014b50;
+
+    private static uint FindRecord(Stream input, byte[] buffer, bool includeEnd, CancellationToken token)
+    {
+        while (input.Length - input.Position >= 4)
+        {
+            token.ThrowIfCancellationRequested();
+            long start = input.Position;
+            int read = input.ReadAtLeast(buffer, 4, false);
+            var span = buffer.AsSpan(0, read);
+            int offset = 0;
+            while (offset <= read - 4)
+            {
+                int found = span[offset..].IndexOf("PK"u8);
+                if (found < 0 || offset + found > read - 4) break;
+                offset += found;
+                uint signature = BinaryPrimitives.ReadUInt32LittleEndian(span[offset..]);
+                if (signature == LocalHeader || includeEnd && signature is Descriptor or CentralHeader)
+                {
+                    input.Position = start + offset;
+                    return signature;
+                }
+                offset += 2;
+            }
+            input.Position = start + read - 3;
+        }
+        input.Position = input.Length;
+        return 0;
+    }
+
+    private sealed record LocalEntry(string? Name, bool Directory, ushort Method, DateTimeOffset? Date,
+        uint Crc, long Compressed, long Size, long DataStart, long Next);
+
+    private static LocalEntry? ReadLocalEntry(BinaryReader reader, byte[] buffer, CancellationToken token)
+    {
+        var input = reader.BaseStream;
+        input.Position += 6;
+        ushort flags = reader.ReadUInt16(), method = reader.ReadUInt16();
+        ushort clock = reader.ReadUInt16(), date = reader.ReadUInt16();
+        uint crc = reader.ReadUInt32();
+        long compressed = reader.ReadUInt32(), size = reader.ReadUInt32();
+        ushort nameLength = reader.ReadUInt16(), extraLength = reader.ReadUInt16();
+        if (nameLength == 0 || nameLength + extraLength > input.Length - input.Position) return null;
+        var raw = reader.ReadBytes(nameLength);
+        var extra = reader.ReadBytes(extraLength);
+        long dataStart = input.Position;
+        long next;
+        if ((flags & 8) != 0)
+        {
+            // Streaming writers put the CRC and sizes in a descriptor after the payload.
+            bool wide = size == uint.MaxValue || compressed == uint.MaxValue;
+            int length = wide ? 20 : 12;
+            while (true)
+            {
+                uint signature = FindRecord(input, buffer, true, token);
+                long boundary = input.Position;
+                bool signed = signature == Descriptor;
+                long descriptor = signed ? boundary + 4 : boundary - length;
+                if (descriptor < dataStart || descriptor + length > input.Length) return null;
+                input.Position = descriptor;
+                crc = reader.ReadUInt32();
+                compressed = wide ? reader.ReadInt64() : reader.ReadUInt32();
+                size = wide ? reader.ReadInt64() : reader.ReadUInt32();
+                next = input.Position;
+                if (compressed == (signed ? boundary : descriptor) - dataStart) break;
+                if (!signed) return null;
+                input.Position = boundary + 4;
+            }
+        }
+        else
+        {
+            if (size == uint.MaxValue || compressed == uint.MaxValue)
+            {
+                if (!ReadZip64(extra, ref size, ref compressed)) return null;
+            }
+            if (compressed < 0 || compressed > input.Length - dataStart) return null;
+            next = dataStart + compressed;
+        }
+
+        string? name = null;
+        bool directory = false;
+        if ((flags & 1) == 0 && method is 0 or 8 && size >= 0)
+        {
+            try
+            {
+                var encoding = (flags & 0x800) != 0 ? new UTF8Encoding(false, true) : CodePagesEncodingProvider.Instance.GetEncoding(437)!;
+                string original = encoding.GetString(raw);
+                directory = original.EndsWith('/') || original.EndsWith('\\');
+                name = SafeName(original);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException) { }
+        }
+        DateTimeOffset? modified = null;
+        try
+        {
+            modified = new DateTime(1980 + (date >> 9), (date >> 5) & 15, date & 31,
+                clock >> 11, (clock >> 5) & 63, (clock & 31) * 2, DateTimeKind.Local);
+        }
+        catch (ArgumentOutOfRangeException) { }
+        return new(name, directory, method, modified, crc, compressed, size, dataStart, next);
+    }
+
+    private static bool ReadZip64(ReadOnlySpan<byte> extra, ref long size, ref long compressed)
+    {
+        while (extra.Length >= 4)
+        {
+            int tag = BinaryPrimitives.ReadUInt16LittleEndian(extra);
+            int length = BinaryPrimitives.ReadUInt16LittleEndian(extra[2..]);
+            if (extra.Length < length + 4) return false;
+            if (tag == 1)
+            {
+                var field = extra.Slice(4, length);
+                if (size == uint.MaxValue)
+                {
+                    if (field.Length < 8) return false;
+                    size = BinaryPrimitives.ReadInt64LittleEndian(field);
+                    field = field[8..];
+                }
+                if (compressed == uint.MaxValue)
+                {
+                    if (field.Length < 8) return false;
+                    compressed = BinaryPrimitives.ReadInt64LittleEndian(field);
+                }
+                return true;
+            }
+            extra = extra[(4 + length)..];
+        }
+        return false;
+    }
+
+    private sealed class RepairInput(Stream input, long length) : Stream
+    {
+        private long consumed;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get => consumed; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = input.Read(buffer, offset, (int)Math.Min(count, length - consumed));
+            consumed += read;
+            return read;
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+}

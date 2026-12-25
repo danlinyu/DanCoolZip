@@ -7,6 +7,8 @@
     <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="DanCoolZip.Tests" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
     <PackageReference Include="SharpSevenZip" Version="2.0.137" GeneratePathProperty="true" />
     <None Include="$(PkgSharpSevenZip)/build/x64/7z.dll" Link="x64/7z.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgSharpSevenZip)/build/7-Zip-LICENSE.txt" Link="licenses/7-Zip.txt" CopyToOutputDirectory="PreserveNewest" />

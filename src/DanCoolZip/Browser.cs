@@ -12,7 +12,7 @@ internal sealed class Browser
     public int FileCount { get; }
     public int FolderCount => folders.Count - 1;
     public long Size { get; }
-    public bool Editable => Archive.Format == "ZIP" && !Archive.Items.Any(x => x.Encrypted);
+    public bool Editable => !Archive.IsSplit && Archive.Format == "ZIP" && !Archive.Items.Any(x => x.Encrypted);
 
     readonly Dictionary<string, Node> folders = new(StringComparer.OrdinalIgnoreCase);
     readonly List<Node> all = [];
@@ -51,6 +51,8 @@ internal sealed class Browser
             folder.Contents.Sort(Node.Compare);
     }
 
+    public IEnumerable<Node> Images => all.Where(n => n.Image);
+
     public Node Folder(string path) => folders.GetValueOrDefault(path, Root);
 
     public List<Node> Search(string term) =>
@@ -88,7 +90,7 @@ internal sealed class Node(string name, Node? parent, ArchiveItem? item) : INoti
     public string SizeLabel => IsFolder ? "" : FormatSize(Bytes);
     public string Lock => Item?.Encrypted == true ? "\uE72E" : "";
     string Extension => System.IO.Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
-    public bool Image => !IsFolder && Extension is "jpg" or "jpeg" or "gif" or "png" or "bmp";
+    public bool Image => !IsFolder && Extension is "jpg" or "jpeg" or "gif" or "png" or "bmp" or "tif" or "tiff" or "webp" or "psd";
     public bool Text => !IsFolder && (Extension is "txt" or "md" or "csv" or "tsv" or "json" or "yaml" or "yml" or "log"
         or "cs" or "py" or "c" or "cpp" or "h" or "r" or "sh" or "js" or "ts" or "ps1" or "rs" or "ini" or "sql"
         or "xml" or "html" or "css" or "toml" or "tex" or "rtf" or "svg" || name is "LICENSE" or "README");

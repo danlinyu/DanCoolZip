@@ -7,15 +7,19 @@ public sealed record ArchiveItem(int Id, string Path, bool IsFolder, long Size, 
 
 public sealed class ArchiveIndex
 {
-    internal ArchiveIndex(FileInfo file, string format, List<ArchiveItem> items)
+    internal ArchiveIndex(FileInfo file, string format, List<ArchiveItem> items, FileInfo[]? parts = null)
     {
         FilePath = file.FullName;
-        Length = file.Length;
+        Parts = parts ?? [file];
+        Length = Parts.Sum(part => part.Length);
         ModifiedUtc = file.LastWriteTimeUtc;
         Format = format;
         Items = items.AsReadOnly();
     }
 
+    internal FileInfo[] Parts { get; }
+    internal bool Numbered => ArchiveEngine.IsNumbered(FilePath);
+    public bool IsSplit => Parts.Length > 1 || Numbered;
     public string FilePath { get; }
     public string Format { get; }
     public long Length { get; }

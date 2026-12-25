@@ -8,7 +8,7 @@ using DanCoolZip.Core;
 
 namespace DanCoolZip.Smoke;
 
-static class Program
+static partial class Program
 {
     static readonly string Output = Path.GetFullPath("artifacts/screens");
     static int checks;
@@ -77,6 +77,10 @@ static class Program
             await Capture(main, "home");
             Check(main.Home.IsVisible && !main.Workspace.IsVisible, "Start screen");
 
+            Click(main.ToolsButton);
+            Check(main.ToolsMenu.IsOpen && !main.GalleryItem.IsEnabled && !main.ScanItem.IsEnabled, "Tools menu on Home");
+            main.ToolsMenu.IsOpen = false;
+
             string source = temp.CreateSubdirectory("Field notes").FullName;
             Directory.CreateDirectory(Path.Combine(source, "Maps"));
             Directory.CreateDirectory(Path.Combine(source, "Photos"));
@@ -102,7 +106,14 @@ static class Program
             dialog.Format.SelectedIndex = 1;
             dialog.Protect.IsChecked = true;
             Check(dialog.Credentials.IsVisible, "7z password fields");
+            dialog.Split.Text = "25";
+            dialog.Threads.Text = "64";
+            Check(dialog.ReadLimits() && dialog.ThreadLimit == 64 && dialog.VolumeBytes == 25 * 1048576L, "Custom volumes and thread limit");
+            await Capture(dialog, "create-split");
+            dialog.Threads.Text = "65";
+            Check(!dialog.ReadLimits(), "Thread limit checked");
             dialog.Format.SelectedIndex = 2;
+            Check(dialog.ReadLimits() && !dialog.Split.IsEnabled && dialog.VolumeBytes == 0 && dialog.ThreadLimit == null, "TAR skips unsupported split options");
             Check(!dialog.Protect.IsEnabled && dialog.Password == null, "TAR protection off");
             dialog.Close();
 
@@ -110,6 +121,9 @@ static class Program
             ArchiveEngine.Create(path, [source], ArchiveKind.Zip, PackingLevel.Normal);
             await main.OpenAsync(path);
             Check(main.Files.Items.Count == 1 && main.Workspace.IsVisible, "Open archive");
+            Click(main.ToolsButton);
+            Check(main.ToolsMenu.IsOpen && main.GalleryItem.IsEnabled && main.ScanItem.IsEnabled, "Tools menu on a ZIP with pictures");
+            main.ToolsMenu.IsOpen = false;
             main.Files.SelectedIndex = 0;
             var tree = (Node)main.Files.SelectedItem;
             tree.Selected = true;
@@ -148,6 +162,22 @@ static class Program
             Check(main.Home.IsVisible && main.Recents.Items.Count == 1, "Home shows the recent archive");
             await main.OpenAsync(path);
             Check(main.Query.Text == "" && main.Files.Items.Count == 1, "Open after returning home");
+            await main.LaunchAsync(["--test", path]);
+            Check(main.Status.Text.Contains("passed"), "Explorer test action");
+            await main.LaunchAsync(["--extract", path]);
+            Check(File.ReadAllText(Path.Combine(temp.FullName, "Field notes (2)", "Observations.txt")) == text, "Explorer extraction action");
+            var damaged = Path.Combine(temp.FullName, "damaged.zip");
+            var bytes = File.ReadAllBytes(path);
+            int start = bytes.AsSpan().IndexOf(new byte[] { 0x50, 0x4b, 1, 2 });
+            File.WriteAllBytes(damaged, bytes[..start]);
+            await main.RepairAsync(damaged, Path.Combine(temp.FullName, "new.zip"));
+            Check(main.Status.Text.Contains("Recovered") && main.GalleryButton.IsEnabled, "Display recovered ZIP");
+            var split = ArchiveEngine.CreateSplit(Path.Combine(temp.FullName, "Parts.zip"), [source], ArchiveKind.Zip, PackingLevel.Store, 1000);
+            await main.LaunchAsync(["--open", split]);
+            Check(main.Compressed.Text.Contains("split") && !main.AddButton.IsEnabled, "Read-only split archive");
+            Registration();
+            await Vault(temp.FullName);
+            await Gallery(temp, Path.Combine(source, "Folder.png"));
         }
         finally
         {
