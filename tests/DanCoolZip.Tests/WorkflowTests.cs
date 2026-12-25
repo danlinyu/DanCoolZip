@@ -26,6 +26,7 @@ public sealed class WorkflowTests : IDisposable
         before.BackupBeforeEdit = true;
         ArchiveEngine.RenameZip(before, "Résumé.txt", "文件.txt");
         string backup = Assert.Single(Directory.GetFiles(root.FullName, "*.bak"));
+        Assert.Equal(backup, before.LastBackupPath);
         Assert.Equal(original, File.ReadAllBytes(backup));
         using var after = ArchiveEngine.Open(path);
         var item = Assert.Single(after.Items);

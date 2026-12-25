@@ -157,7 +157,7 @@ public partial class MainWindow
         };
         var selection = new ComboBox { ItemsSource = choices.Select(c => c.Name), SelectedIndex = Math.Max(0, Array.FindIndex(choices, c => c.Code == source.CodePage)), Height = 35, VerticalContentAlignment = VerticalAlignment.Center };
         var panel = new StackPanel { Margin = new Thickness(22) };
-        panel.Children.Add(new TextBlock { Text = "Reopen legacy ZIP names using", Margin = new Thickness(0, 0, 0, 10) });
+        panel.Children.Add(new TextBlock { Text = "Reopen filenames using", Margin = new Thickness(0, 0, 0, 10) });
         panel.Children.Add(selection);
         var window = new Window { Owner = this, Title = "Filename encoding", Style = (Style)FindResource("BaseWindow"), Content = panel, Width = 400, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };

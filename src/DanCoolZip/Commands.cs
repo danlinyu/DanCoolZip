@@ -93,10 +93,13 @@ public partial class MainWindow
         var volume = dialog.VolumeBytes;
         var threads = dialog.ThreadLimit;
         var solid = dialog.SolidMode;
+        bool span = format == ArchiveKind.Zip && dialog.Traditional.IsChecked == true;
         await RunAsync("Creating archive", destination, dialog.Password, (key, progress, token) =>
         {
             string first = destination;
-            if (volume > 0)
+            if (span)
+                first = ArchiveEngine.CreateSpannedZip(destination, paths, level, volume, key, progress, token, threads);
+            else if (volume > 0)
                 first = ArchiveEngine.CreateSplit(destination, paths, format, level, volume, key, progress, token, threads, solid);
             else
                 ArchiveEngine.Create(destination, paths, format, level, key, progress, token, threads, solid);
@@ -146,17 +149,17 @@ public partial class MainWindow
 
     async void AddClick(object sender, RoutedEventArgs e)
     {
-        if (blocked || browser?.Editable != true) return;
+        if (blocked || browser?.CanAddOrDelete != true) return;
         var picker = new OpenFileDialog { Title = "Add files to " + current!.Name, Multiselect = true };
         if (picker.ShowDialog(this) == true) await EditAsync(picker.FileNames, []);
     }
 
     async void DeleteClick(object sender, RoutedEventArgs e)
     {
-        if (blocked || browser?.Editable != true || Files.SelectedItems.Count == 0) return;
+        if (blocked || browser?.CanAddOrDelete != true || Files.SelectedItems.Count == 0) return;
         var ids = Browser.GetIds(Files.SelectedItems.Cast<Node>());
-        string question = $"Permanently remove {ids.Count:N0} {(ids.Count == 1 ? "entry" : "entries")} from {browser.Root.Name}?";
-        if (MessageBox.Show(this, question, "Delete from ZIP", MessageBoxButton.YesNo,
+        string question = $"Remove {ids.Count:N0} {(ids.Count == 1 ? "entry" : "entries")} from {browser.Root.Name}?";
+        if (MessageBox.Show(this, question, "Delete from archive", MessageBoxButton.YesNo,
             MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
             await EditAsync([], ids);
     }
@@ -165,14 +168,21 @@ public partial class MainWindow
     {
         var archive = browser!.Archive;
         string folder = current!.Path;
-        return RunAsync("Updating ZIP", archive.FilePath, null, (_, progress, token) =>
+        bool repack = ArchiveEngine.CanRepack(archive);
+        if (repack && MessageBox.Show(this,
+            $"Rebuild {browser.Root.Name}? Compression settings and metadata can change. DanCoolZip checks every file and keeps the original as a dated .bak copy.",
+            "Rebuild archive", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return Task.CompletedTask;
+        return RunAsync("Updating archive", archive.FilePath, null, (_, progress, token) =>
         {
-            ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
+            if (repack) ArchiveEngine.Repack(archive, paths, remove, folder, token);
+            else ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
             var next = new Browser(ArchiveEngine.Open(archive.FilePath, codePage: archive.CodePage));
             return () =>
             {
                 Display(next, null, folder);
-                SetStatus(paths.Length == 0 ? "Deleted selection from ZIP" : "Added files to ZIP");
+                SetStatus(repack ? "Archive rebuilt. Original saved beside it." : paths.Length == 0 ? "Deleted selection from ZIP" : "Added files to ZIP");
+                if (!repack) OfferBackupToWindows(archive);
             };
         });
     }

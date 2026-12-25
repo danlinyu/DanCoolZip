@@ -13,6 +13,7 @@ internal sealed record Preferences
     public bool RememberRecent { get; init; } = true;
     public bool SmartExtract { get; init; }
     public bool BackupZip { get; init; }
+    public bool RecycleZipBackup { get; init; }
     public ArchiveKind DefaultFormat { get; init; } = ArchiveKind.Zip;
     public int? Threads { get; init; }
 

@@ -8,3 +8,5 @@ artifacts/
 *.suo
 .local/
 TestResults/
+
+/src/DanCoolZip.Egg/target/

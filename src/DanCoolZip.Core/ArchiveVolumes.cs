@@ -13,6 +13,40 @@ public static partial class ArchiveEngine
         path = Path.GetFullPath(path);
         if (Regex.IsMatch(path, @"\.z0*1$", RegexOptions.IgnoreCase) && File.Exists(Path.ChangeExtension(path, ".zip")))
             path = Path.ChangeExtension(path, ".zip");
+        if (path.EndsWith(".alz", StringComparison.OrdinalIgnoreCase))
+        {
+            using (var input = File.OpenRead(path))
+            {
+                if (input.Length < 24) return [new FileInfo(path)];
+                input.Position = input.Length - 4;
+                Span<byte> marker = stackalloc byte[4];
+                input.ReadExactly(marker);
+                if (!marker.SequenceEqual("CLZ\x03"u8)) return [new FileInfo(path)];
+            }
+            var legacyParts = new List<FileInfo> { new(path) };
+            for (int i = 0; i < 2600; i++)
+            {
+                var part = new FileInfo(Path.ChangeExtension(path, $"{(char)('a' + i / 100)}{i % 100:D2}"));
+                if (!part.Exists) break;
+                legacyParts.Add(part);
+            }
+            if (legacyParts.Count < 2) throw new InvalidDataException("Missing the first .a00 part of this ALZ archive.");
+            return legacyParts.ToArray();
+        }
+        var egg = Regex.Match(path, @"^(.*\.vol)[1-9][0-9]*\.egg$", RegexOptions.IgnoreCase);
+        if (egg.Success)
+        {
+            var legacyParts = new List<FileInfo>();
+            for (int i = 1; ; i++)
+            {
+                var part = new FileInfo(egg.Groups[1].Value + i + ".egg");
+                if (!part.Exists) break;
+                legacyParts.Add(part);
+            }
+            if (!legacyParts.Any(p => p.FullName.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("EGG volumes are missing.");
+            return legacyParts.ToArray();
+        }
         var match = Regex.Match(path, @"^(.*\.(?:zip|7z))\.(\d{3,})$", RegexOptions.IgnoreCase);
         if (!match.Success) return [new FileInfo(path)];
         string prefix = match.Groups[1].Value;
@@ -30,8 +64,12 @@ public static partial class ArchiveEngine
     }
 
     private static SharpSevenZipExtractor? Reader(ArchiveIndex archive, string? password) =>
-        archive.IsStream ? null : archive.Container != null ? ContainerReader(archive.Container) :
+        archive.IsStream ? null : archive.ProtectedContainer != null ? ProtectedReader(archive.ProtectedContainer) :
+        archive.Container != null ? ContainerReader(archive.Container) :
         archive.Numbered ? VolumeReader(archive.Parts, password) : Reader(archive.FilePath, password);
+
+    private static SharpSevenZipExtractor ProtectedReader(MemoryStream data) =>
+        new(new MemoryStream(data.GetBuffer(), 0, checked((int)data.Length), false), false, InArchiveFormat.Zip);
 
     private static SharpSevenZipExtractor VolumeReader(FileInfo[] parts, string? password)
     {
@@ -52,53 +90,15 @@ public static partial class ArchiveEngine
         destination = Path.GetFullPath(destination);
         string parent = Path.GetDirectoryName(destination)!;
         if (!Directory.Exists(parent)) throw new DirectoryNotFoundException(parent);
-        void CheckCollisions()
-        {
-            if (File.Exists(destination) || Directory.Exists(destination) || Directory.EnumerateFileSystemEntries(parent, Path.GetFileName(destination) + ".*")
-                .Any(p => { var suffix = p[(destination.Length + 1)..]; return suffix.Length >= 3 && suffix.All(char.IsAsciiDigit); }))
-                throw new IOException("A destination archive or volume already exists.");
-        }
-        CheckCollisions();
-        string stage = Path.Combine(parent, ".dancoolzip-volumes-" + Guid.NewGuid().ToString("N"));
-        var published = new List<string>();
-        string whole = stage + ".archive";
+        CheckSplitDestination(destination);
+        string whole = Path.Combine(parent, ".dancoolzip-volumes-" + Guid.NewGuid().ToString("N") + ".archive");
         try
         {
             Create(whole, inputs, kind, level, password, progress, token, threads, solid);
             progress?.Report(new("Writing split volumes", 0));
-            Directory.CreateDirectory(stage);
-            using (var input = File.OpenRead(whole))
-            {
-                byte[] buffer = new byte[131072];
-                for (int part = 1; input.Position < input.Length; part++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    progress?.Report(new($"Writing part {part}", (int)(100.0 * input.Position / input.Length)));
-                    using var output = File.Create(Path.Combine(stage, part.ToString("D3")));
-                    long remaining = volumeBytes;
-                    while (remaining > 0 && input.Position < input.Length)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        int n = input.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                        if (n == 0) throw new EndOfStreamException();
-                        output.Write(buffer, 0, n);
-                        remaining -= n;
-                    }
-                }
-            }
-            CheckCollisions();
-            foreach (string part in Directory.EnumerateFiles(stage).OrderByDescending(p => p, StringComparer.Ordinal))
-            {
-                token.ThrowIfCancellationRequested();
-                string target = destination + "." + Path.GetFileName(part);
-                File.Move(part, target, false);
-                published.Add(target);
-            }
-            token.ThrowIfCancellationRequested();
-            return destination + ".001";
+            return WriteFileParts(whole, destination, volumeBytes, false, progress, token);
         }
-        catch { foreach (string path in published) File.Delete(path); throw; }
-        finally { if (File.Exists(whole)) File.Delete(whole); if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        finally { File.Delete(whole); }
     }
 
     private sealed class VolumeStream : Stream

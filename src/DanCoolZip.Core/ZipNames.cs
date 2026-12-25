@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.IO.Hashing;
 using UtfUnknown;
 
 namespace DanCoolZip.Core;
@@ -20,8 +21,13 @@ internal sealed class ZipNames
     internal static ZipNames? Read(string file, int? requested)
     {
         using var input = File.OpenRead(file);
-        if (input.Length < 22 || input.ReadByte() != 'P' || input.ReadByte() != 'K') return null;
-        // A split or ZIP64 central directory may start elsewhere. Let the native reader handle those.
+        return Read(input, requested);
+    }
+
+    internal static ZipNames? Read(Stream input, int? requested)
+    {
+        if (input.Length < 22) return null;
+        bool startsWithZip = input.ReadByte() == 'P' && input.ReadByte() == 'K';
         int length = (int)Math.Min(input.Length, 65557);
         input.Position = input.Length - length;
         var tail = new byte[length];
@@ -29,12 +35,40 @@ internal sealed class ZipNames
         int end = tail.AsSpan().LastIndexOf("PK\x05\x06"u8);
         if (end < 0 || end > length - 22) return null;
         var eocd = tail.AsSpan(end);
-        if (BinaryPrimitives.ReadUInt32LittleEndian(eocd[4..]) != 0 || BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]) != eocd.Length - 22) return null;
-        var count = BinaryPrimitives.ReadUInt16LittleEndian(eocd[10..]);
-        var offset = BinaryPrimitives.ReadUInt32LittleEndian(eocd[16..]);
-        if (count == ushort.MaxValue || offset >= input.Length) return null;
+        // A traditional split ZIP can keep the entire central directory on its final disk.
+        int disk = BinaryPrimitives.ReadUInt16LittleEndian(eocd[4..]);
+        if (disk == 0 && !startsWithZip || disk != BinaryPrimitives.ReadUInt16LittleEndian(eocd[6..]) ||
+            BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]) != eocd.Length - 22) return null;
+        long count = BinaryPrimitives.ReadUInt16LittleEndian(eocd[10..]);
+        long offset = BinaryPrimitives.ReadUInt32LittleEndian(eocd[16..]);
+        if (count == ushort.MaxValue || offset == uint.MaxValue || BinaryPrimitives.ReadUInt32LittleEndian(eocd[12..]) == uint.MaxValue)
+        {
+            long endPosition = input.Length - length + end;
+            if (endPosition < 20) return null;
+            Span<byte> locator = stackalloc byte[20];
+            input.Position = endPosition - 20;
+            input.ReadExactly(locator);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(locator) != 0x07064b50 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(locator[4..]) != 0 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(locator[16..]) != 1) return null;
+            ulong zip64Offset = BinaryPrimitives.ReadUInt64LittleEndian(locator[8..]);
+            if (zip64Offset > (ulong)(input.Length - 56)) return null;
+            Span<byte> record = stackalloc byte[56];
+            input.Position = (long)zip64Offset;
+            input.ReadExactly(record);
+            if (BinaryPrimitives.ReadUInt32LittleEndian(record) != 0x06064b50 ||
+                BinaryPrimitives.ReadUInt64LittleEndian(record[4..]) < 44 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(record[16..]) != 0 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(record[20..]) != 0) return null;
+            ulong total = BinaryPrimitives.ReadUInt64LittleEndian(record[32..]);
+            ulong start = BinaryPrimitives.ReadUInt64LittleEndian(record[48..]);
+            if (total > int.MaxValue || start >= (ulong)input.Length) return null;
+            count = (long)total;
+            offset = (long)start;
+        }
+        if (offset >= input.Length) return null;
         input.Position = offset;
-        var raw = new List<(int Id, byte[] Name, byte[] Comment, bool Utf8)>();
+        var raw = new List<(int Id, byte[] Name, byte[] Comment, bool Utf8, string? UnicodeName, string? UnicodeComment)>();
         using var sample = new MemoryStream();
         Span<byte> header = stackalloc byte[46];
         for (int i = 0; i < count; i++)
@@ -49,7 +83,8 @@ internal sealed class ZipNames
             if (nameLength + extra + commentLength > input.Length - input.Position) return null;
             var name = new byte[nameLength];
             input.ReadExactly(name);
-            input.Position += extra;
+            var extras = new byte[extra];
+            input.ReadExactly(extras);
             var comment = new byte[commentLength];
             input.ReadExactly(comment);
             if (!utf8 && name.AsSpan().ContainsAnyInRange((byte)128, byte.MaxValue) && sample.Length < 65536)
@@ -57,7 +92,7 @@ internal sealed class ZipNames
                 sample.Write(name);
                 sample.WriteByte(10);
             }
-            if (!utf8 || commentLength != 0) raw.Add((i, name, comment, utf8));
+            if (!utf8 || commentLength != 0) raw.Add((i, name, comment, utf8, UnicodeExtra(extras, 0x7075, name), UnicodeExtra(extras, 0x6375, comment)));
         }
 
         int? page = requested;
@@ -76,19 +111,42 @@ internal sealed class ZipNames
         info.ArchiveComment = DecodeComment(eocd[22..], legacy);
         foreach (var entry in raw)
         {
-            if (!entry.Utf8 && legacy != null)
+            if (!entry.Utf8 && entry.UnicodeName != null && !requested.HasValue)
+                info.Names.Add(entry.Id, entry.UnicodeName);
+            else if (!entry.Utf8 && legacy != null)
             {
                 try { info.Names.Add(entry.Id, legacy.GetString(entry.Name)); }
                 catch (DecoderFallbackException) when (!requested.HasValue) { }
             }
-            if (entry.Comment.Length > 0) info.Comments.Add(entry.Id, DecodeComment(entry.Comment, legacy));
+            if (entry.Comment.Length > 0) info.Comments.Add(entry.Id, !requested.HasValue && !entry.Utf8 && entry.UnicodeComment != null ? entry.UnicodeComment : DecodeComment(entry.Comment, entry.Utf8 ? new UTF8Encoding(false, true) : legacy));
         }
         return info;
     }
 
+    private static string? UnicodeExtra(ReadOnlySpan<byte> extras, ushort id, byte[] original)
+    {
+        while (extras.Length >= 4)
+        {
+            ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(extras);
+            int length = BinaryPrimitives.ReadUInt16LittleEndian(extras[2..]);
+            extras = extras[4..];
+            if (length > extras.Length) return null;
+            var field = extras[..length];
+            if (tag == id && length >= 5 && field[0] == 1 &&
+                BinaryPrimitives.ReadUInt32LittleEndian(field[1..]) == Crc32.HashToUInt32(original))
+            {
+                try { return new UTF8Encoding(false, true).GetString(field[5..]); }
+                catch (DecoderFallbackException) { return null; }
+            }
+            extras = extras[length..];
+        }
+        return null;
+    }
+
     private static string DecodeComment(ReadOnlySpan<byte> bytes, Encoding? fallback)
     {
+        if (fallback != null) return fallback.GetString(bytes);
         try { return new UTF8Encoding(false, true).GetString(bytes); }
-        catch (DecoderFallbackException) { return Encoding.GetEncoding(fallback?.CodePage ?? 437).GetString(bytes); }
+        catch (DecoderFallbackException) { return Encoding.GetEncoding(437).GetString(bytes); }
     }
 }

@@ -26,6 +26,7 @@ public partial class SettingsWindow : Window
         Remember.IsChecked = value.RememberRecent;
         Smart.IsChecked = value.SmartExtract;
         Backup.IsChecked = value.BackupZip;
+        Recycle.IsChecked = value.RecycleZipBackup;
         Format.SelectedIndex = (int)value.DefaultFormat;
         Threads.Text = value.Threads?.ToString() ?? "Auto";
     }
@@ -46,6 +47,7 @@ public partial class SettingsWindow : Window
             RememberRecent = Remember.IsChecked == true,
             SmartExtract = Smart.IsChecked == true,
             BackupZip = Backup.IsChecked == true,
+            RecycleZipBackup = Backup.IsChecked == true && Recycle.IsChecked == true,
             DefaultFormat = (ArchiveKind)Format.SelectedIndex,
             Threads = threads
         };

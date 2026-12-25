@@ -20,7 +20,7 @@ public static class ArchiveFormats
         ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".cab", ".iso", ".jar", ".apk", ".wim", ".zipx", ".001", ".z01",
         ".arj", ".br", ".bz", ".bzip2", ".gzip", ".deb", ".egg", ".alz", ".lha", ".lzh", ".lz", ".lzma", ".tbz", ".tbz2", ".tlz",
         ".txz", ".udf", ".xpi", ".z", ".uu", ".uue", ".xxe", ".asar", ".zst", ".zstd", ".lz4", ".aes", ".taz", ".tzst", ".cpio",
-        .. (File.Exists(ZpaqHelper) ? new[] { ".zpaq" } : Array.Empty<string>()), ".pea", ".daa", ".isz", ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
+        .. (File.Exists(ZpaqHelper) ? new[] { ".zpaq" } : Array.Empty<string>()), ".pea", ".bh", ".daa", ".isz", ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
     ];
     // These can also be programs, installer packages or unrelated data. Do not register them as defaults.
     public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm"];
@@ -130,10 +130,10 @@ public static partial class ArchiveEngine
     }
 
     // Hold a private temporary file until this archive view closes. Each operation gets its own read position.
-    private static FileStream? PrepareContainer(FileInfo file, string codec, CancellationToken token)
+    private static FileStream? PrepareContainer(FileInfo file, string codec, CancellationToken token, int? codePage)
     {
         var extension = file.Extension.ToLowerInvariant();
-        bool legacy = extension is ".zpaq" or ".pea" or ".deb" or ".egg" or ".alz" or ".asar" or ".uu" or ".uue" or ".xxe";
+        bool legacy = extension is ".bh" or ".zpaq" or ".pea" or ".deb" or ".egg" or ".alz" or ".asar" or ".uu" or ".uue" or ".xxe";
         bool uncommon = extension is ".pma" or ".ace";
         bool packedDisc = extension is ".daa" or ".isz";
         bool disc = packedDisc || extension == ".bin" && file.Length % 2352 == 0;
@@ -145,7 +145,7 @@ public static partial class ArchiveEngine
             else if (disc) ConvertDiscImage(file.FullName, path, token);
             else if (extension == ".ace") ConvertAce(file.FullName, path, token);
             else if (uncommon) ConvertUncommon(file.FullName, path, token);
-            else if (legacy) ConvertLegacy(file.FullName, path, token);
+            else if (legacy) ConvertLegacy(file.FullName, path, token, codePage);
             else
             {
                 using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);

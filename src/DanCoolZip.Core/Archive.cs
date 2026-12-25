@@ -26,15 +26,25 @@ public sealed class ArchiveIndex : IDisposable
     internal bool Numbered => ArchiveEngine.IsNumbered(FilePath);
     public bool IsSplit => Parts.Length > 1 || Numbered;
     internal bool IsStream { get; init; }
+    internal MemoryStream? ProtectedContainer { get; init; }
     internal FileStream? Container { get; init; }
     public int? CodePage { get; init; }
     public string Comment { get; init; } = "";
+    public string? LastBackupPath { get; internal set; }
     public bool BackupBeforeEdit { get; set; }
     internal string? BackupName => BackupBeforeEdit ?
         FilePath + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8] + ".bak" : null;
     public bool CanEditZip => Format == "ZIP" && Container == null && !IsSplit && !Items.Any(x => x.Encrypted) &&
         !Path.GetExtension(FilePath).Equals(".exe", StringComparison.OrdinalIgnoreCase);
-    public void Dispose() => Container?.Dispose();
+    public void Dispose()
+    {
+        Container?.Dispose();
+        if (ProtectedContainer != null)
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(ProtectedContainer.GetBuffer());
+            ProtectedContainer.Dispose();
+        }
+    }
     public string FilePath { get; }
     public string Format { get; }
     public long Length { get; }

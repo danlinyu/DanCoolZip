@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using Hst.Compression.Lha;
 
 namespace DanCoolZip.Core;
 
@@ -42,24 +43,39 @@ public static partial class ArchiveEngine
                 if (header.Length != length) throw new EndOfStreamException();
                 if ((header.Sum(x => (int)x) & 255) != checksum) throw new InvalidDataException("PMA header checksum mismatch.");
                 if (length < 23 || header[18] != 0) throw new NotSupportedException("Only PMA level 0 headers are supported.");
-                if (!header.AsSpan(0, 5).SequenceEqual("-pm0-"u8)) throw new NotSupportedException("Only stored PMA entries are supported.");
+                string method = Encoding.ASCII.GetString(header, 0, 5);
+                bool compressed = method is "-pm1-" or "-pm2-";
+                if (!compressed && method != "-pm0-") throw new NotSupportedException("Unsupported PMA compression method.");
                 int nameLength = header[19];
                 if (nameLength == 0 || length != 22 + nameLength) throw new NotSupportedException("Unsupported PMA header extensions.");
                 if ((header[17] & ~0x27) != 0) throw new NotSupportedException("Unsupported PMA attributes.");
                 var nameBytes = header.AsSpan(20, nameLength);
                 foreach (byte b in nameBytes) if (b < 32 || b > 126) throw new NotSupportedException("Only ASCII PMA names are supported.");
                 string name = Encoding.ASCII.GetString(nameBytes).Replace('\\', '/');
+                // CP/M writers can emit the extension separator even when the extension is empty.
+                if (name.EndsWith('.') && name.IndexOf('.') == name.Length - 1 && name.Length is >= 2 and <= 9)
+                    name = name[..^1];
                 if (SafeName(name) != name || !names.Add(name)) throw new InvalidDataException("Unsafe or duplicate PMA name.");
                 uint packed = BitConverter.ToUInt32(header, 5), size = BitConverter.ToUInt32(header, 9);
-                if (packed != size || size > input.Length - input.Position) throw new InvalidDataException("Invalid PMA size.");
+                if ((!compressed && packed != size) || packed > input.Length - input.Position) throw new InvalidDataException("Invalid PMA size.");
                 ushort expected = BitConverter.ToUInt16(header, 20 + nameLength), crc = 0;
+                long dataEnd = input.Position + packed;
+                using var decoded = compressed ? new LhaEntryStream(input, new LhaEntry
+                {
+                    HeaderOffset = input.Position,
+                    HeaderSize = 0,
+                    Method = method,
+                    PackedSize = packed,
+                    UnpackedSize = size,
+                    HasCrc = false
+                }) : null;
                 using var target = zip.CreateEntry(name).Open();
                 byte[] buffer = new byte[65536];
                 uint remaining = size;
                 while (remaining != 0)
                 {
                     token.ThrowIfCancellationRequested();
-                    int count = input.Read(buffer, 0, (int)Math.Min((uint)buffer.Length, remaining));
+                    int count = (decoded is null ? input : (Stream)decoded).Read(buffer, 0, (int)Math.Min((uint)buffer.Length, remaining));
                     if (count == 0) throw new EndOfStreamException();
                     for (int i = 0; i < count; i++)
                     {
@@ -70,6 +86,7 @@ public static partial class ArchiveEngine
                     remaining -= (uint)count;
                 }
                 if (crc != expected) throw new InvalidDataException("PMA data checksum mismatch.");
+                input.Position = dataEnd;
             }
         }
         catch

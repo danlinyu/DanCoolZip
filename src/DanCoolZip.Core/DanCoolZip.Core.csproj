@@ -8,6 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DiscUtils.Iso9660" Version="0.16.13" />
+    <PackageReference Include="Hst.Compression" Version="1.0.104" GeneratePathProperty="true" />
+    <None Include="$(PkgHst_Compression)/license.txt" Link="licenses/Hst.Compression.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(PkgHst_Compression)/THIRD-PARTY-NOTICES.txt" Link="licenses/Hst.Compression-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="K4os.Compression.LZ4.Streams" Version="1.3.10" />
     <PackageReference Include="SharpCompress" Version="0.50.12" />
     <PackageReference Include="SharpAESCrypt" Version="3.0.0" />
@@ -15,6 +18,10 @@
     <PackageReference Include="UTF.Unknown" Version="2.8.0" />
     <None Include="../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe" Condition="Exists('../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe')" Link="x64/DanCoolZip.Zpaq.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Zpaq/bin/libzpaq.txt" Condition="Exists('../DanCoolZip.Zpaq/bin/libzpaq.txt')" Link="licenses/libzpaq.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Ace/bin/DanCoolZip.Ace.exe" Condition="Exists('../DanCoolZip.Ace/bin/DanCoolZip.Ace.exe')" Link="x64/DanCoolZip.Ace.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Ace/bin/unarc-rs.txt" Condition="Exists('../DanCoolZip.Ace/bin/unarc-rs.txt')" Link="licenses/unarc-rs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe" Condition="Exists('../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe')" Link="x64/DanCoolZip.Egg.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Egg/bin/notices.txt" Condition="Exists('../DanCoolZip.Egg/bin/notices.txt')" Link="licenses/EGG-ALZ-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="DanCoolZip.Tests" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
     <PackageReference Include="SharpSevenZip" Version="2.0.137" GeneratePathProperty="true" />

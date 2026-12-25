@@ -83,6 +83,7 @@ public partial class CreateWindow : Window
 
     void FormatChanged(object sender, SelectionChangedEventArgs e)
     {
+        Traditional.Visibility = Kind == ArchiveKind.Zip ? Visibility.Visible : Visibility.Collapsed;
         Solid.Visibility = Kind is ArchiveKind.SevenZip or ArchiveKind.Sfx ? Visibility.Visible : Visibility.Collapsed;
         Protect.IsEnabled = ArchiveFormats.SupportsPassword(Kind);
         Split.IsEnabled = ArchiveFormats.SupportsSplit(Kind);
@@ -92,7 +93,8 @@ public partial class CreateWindow : Window
         if (!Threads.IsEnabled) Threads.SelectedIndex = 0;
         SplitNote.Text = Kind switch
         {
-            ArchiveKind.Zip or ArchiveKind.SevenZip => "Keep split files together. Open the first part (.001) to read them.",
+            ArchiveKind.Zip => "Keep parts together. Open .001 for numbered parts or .zip for WinZip parts.",
+            ArchiveKind.SevenZip => "Keep split files together. Open the first part (.001) to read them.",
             ArchiveKind.Sfx => "Windows self-extracting archive. The recipient can choose a folder.",
             ArchiveKind.Lzh => "LH7 compression with stored fallback. Use short ASCII names.",
             ArchiveKind.Iso => "Make a Joliet disc image from files or folders.",
@@ -134,6 +136,7 @@ public partial class CreateWindow : Window
 
     internal bool ReadLimits()
     {
+        Error.Text = "";
         VolumeBytes = 0;
         ThreadLimit = null;
         if (!Threads.IsEnabled && !Split.IsEnabled) return true;
@@ -145,6 +148,11 @@ public partial class CreateWindow : Window
                 return false;
             }
             VolumeBytes = size * 1048576L;
+        }
+        if (Kind == ArchiveKind.Zip && Traditional.IsChecked == true && VolumeBytes == 0)
+        {
+            Error.Text = "Enter a split size to make WinZip parts.";
+            return false;
         }
         if (Threads.IsEnabled && !string.Equals(Threads.Text.Trim(), "Auto", StringComparison.OrdinalIgnoreCase))
         {

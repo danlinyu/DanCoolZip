@@ -74,21 +74,25 @@ public static partial class ArchiveEngine
     {
         token.ThrowIfCancellationRequested();
         var file = new FileInfo(path);
-        if (file.Extension.Equals(".bh", StringComparison.OrdinalIgnoreCase))
-            throw new NotSupportedException("BlakHole (BH) archives require another reader.");
         var parts = DiscoverParts(file.FullName);
         file = parts[0];
         using var guard = new VolumeStream(parts);
         var (codec, tar) = StreamFormat(file.FullName);
         if (codec != "" && !tar) return OpenStreamFile(file, codec, password, token);
-        var container = PrepareContainer(file, codec, token);
+        FileStream? container = null;
+        MemoryStream? unlocked = null;
+        try { container = PrepareContainer(file, codec, token, codePage); }
+        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz")
+        {
+            unlocked = UnlockEgg(file.FullName, password, token);
+        }
         try
         {
-            using var reader = container != null ? ContainerReader(container) : IsNumbered(file.FullName) ? VolumeReader(parts, password) : Reader(file.FullName, password);
+            using var reader = unlocked != null ? ProtectedReader(unlocked) : container != null ? ContainerReader(container) : IsNumbered(file.FullName) ? VolumeReader(parts, password) : Reader(file.FullName, password);
             var items = new List<ArchiveItem>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var encoding = container == null && !IsNumbered(file.FullName) ? ZipNames.Read(file.FullName, codePage) : null;
+            var encoding = unlocked == null && container == null && reader.Format == InArchiveFormat.Zip ? ZipNames.Read(guard, codePage) : null;
             foreach (var entry in reader.ArchiveFileData)
             {
                 token.ThrowIfCancellationRequested();
@@ -100,7 +104,7 @@ public static partial class ArchiveEngine
                     throw new InvalidDataException($"Archive links are not supported: {name}");
                 if (!entry.IsDirectory) files.Add(name);
                 items.Add(new(entry.Index, name, entry.IsDirectory, checked((long)entry.Size),
-                    entry.LastWriteTime, entry.Encrypted)
+                    entry.LastWriteTime, entry.Encrypted || unlocked != null)
                 {
                     Crc = entry.Crc,
                     Method = entry.Method ?? "",
@@ -119,7 +123,7 @@ public static partial class ArchiveEngine
                 if (prefix > 0) items = items.Select(x => x with { Path = x.Path[prefix..] }).ToList();
             }
             string format = reader.Format == InArchiveFormat.SevenZip ? "7Z" : reader.Format.ToString().ToUpperInvariant();
-            if (container != null) format = tar ? "TAR." + codec : file.Extension.TrimStart('.').ToUpperInvariant();
+            if (container != null || unlocked != null) format = tar ? "TAR." + codec : file.Extension.TrimStart('.').ToUpperInvariant();
             else if (!IsNumbered(file.FullName))
             {
                 var volumes = reader.VolumeFileNames.Where(path => !path.Equals(file.FullName, StringComparison.OrdinalIgnoreCase))
@@ -129,11 +133,13 @@ public static partial class ArchiveEngine
             var archive = new ArchiveIndex(file, format, items, parts)
             {
                 Container = container,
-                CodePage = encoding?.CodePage,
+                ProtectedContainer = unlocked,
+                CodePage = format is "BH" or "ALZ" ? codePage : encoding?.CodePage,
                 Comment = encoding?.ArchiveComment ?? reader.ArchiveProperties.FirstOrDefault(p =>
                     string.Equals(p.Name, "Comment", StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? ""
             };
             container = null;
+            unlocked = null;
             return archive;
         }
         catch (SharpSevenZipException ex) when (file.Extension.ToLowerInvariant() is ".zip" or ".zipx" or ".jar" or ".xpi" or ".apk")
@@ -145,7 +151,15 @@ public static partial class ArchiveEngine
         {
             throw new PasswordRequiredException("The archive may be encrypted or damaged.", ex);
         }
-        finally { container?.Dispose(); }
+        finally
+        {
+            container?.Dispose();
+            if (unlocked != null)
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(unlocked.GetBuffer());
+                unlocked.Dispose();
+            }
+        }
     }
 
     internal static void EnsureUnchanged(ArchiveIndex archive)
@@ -235,32 +249,82 @@ public static partial class ArchiveEngine
         Directory.CreateDirectory(stage);
         try
         {
-            using var reader = Reader(archive, password);
-            if (reader != null) CheckHeader(reader);
             var directoryTimes = new List<(string Path, DateTime Modified)>();
-            int last = -1;
-            for (int i = 0; i < selected.Count; i++)
+            string Target(ArchiveItem item)
             {
-                token.ThrowIfCancellationRequested();
-                ArchiveItem item = selected[i];
                 string relative = shared ? item.Path[root.Length..].TrimStart('/') : item.Path;
-                string target = Path.Combine(stage, relative.Replace('/', Path.DirectorySeparatorChar));
+                return Path.Combine(stage, relative.Replace('/', Path.DirectorySeparatorChar));
+            }
+            void ExtractItem(ArchiveItem item, SharpSevenZipExtractor? reader, CancellationToken entryToken)
+            {
+                entryToken.ThrowIfCancellationRequested();
+                string target = Target(item);
                 if (item.IsFolder)
                 {
                     Directory.CreateDirectory(target);
-                    if (item.Modified.Year > 1601) directoryTimes.Add((target, item.Modified));
                 }
                 else
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     using (var file = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
-                        ReadEntry(archive, password, reader, item, file, token);
+                        ReadEntry(archive, password, reader, item, file, entryToken);
                     if (zone != null) File.WriteAllBytes(target + ":Zone.Identifier", zone);
                     if (item.Modified.Year > 1601) File.SetLastWriteTime(target, item.Modified);
                 }
-                int percent = (int)((i + 1L) * 100 / selected.Count);
-                if (last != percent) progress?.Report(new(item.Path, percent));
-                last = percent;
+            }
+            foreach (var item in selected.Where(x => x.IsFolder && x.Modified.Year > 1601))
+                directoryTimes.Add((Target(item), item.Modified));
+
+            if (archive.Format == "ZIP" && archive.Container == null && !archive.IsSplit &&
+                !archive.Items.Any(x => x.Encrypted) && selected.Count(x => !x.IsFolder) > 1)
+            {
+                int workers = Math.Min(Math.Min(Environment.ProcessorCount, 4), selected.Count);
+                int completed = 0;
+                var sync = new object();
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+                try
+                {
+                    Parallel.For(0, workers, new ParallelOptions { MaxDegreeOfParallelism = workers }, worker =>
+                    {
+                        try
+                        {
+                            using var reader = Reader(archive, password);
+                            if (reader != null) CheckHeader(reader);
+                            for (int i = worker; i < selected.Count; i += workers)
+                            {
+                                stop.Token.ThrowIfCancellationRequested();
+                                var item = selected[i];
+                                ExtractItem(item, reader, stop.Token);
+                                lock (sync)
+                                {
+                                    completed++;
+                                    progress?.Report(new(item.Path, (int)(completed * 100L / selected.Count)));
+                                }
+                            }
+                        }
+                        catch { stop.Cancel(); throw; }
+                    });
+                }
+                catch (AggregateException ex)
+                {
+                    var cause = ex.Flatten().InnerExceptions.FirstOrDefault(e => e is not OperationCanceledException) ?? ex.Flatten().InnerExceptions[0];
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cause).Throw();
+                    throw;
+                }
+            }
+            else
+            {
+                using var reader = Reader(archive, password);
+                if (reader != null) CheckHeader(reader);
+                int last = -1;
+                for (int i = 0; i < selected.Count; i++)
+                {
+                    var item = selected[i];
+                    ExtractItem(item, reader, token);
+                    int percent = (int)((i + 1L) * 100 / selected.Count);
+                    if (last != percent) progress?.Report(new(item.Path, percent));
+                    last = percent;
+                }
             }
             foreach (var folder in directoryTimes.OrderByDescending(x => x.Path.Length))
             {

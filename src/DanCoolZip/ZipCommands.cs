@@ -45,6 +45,28 @@ public partial class MainWindow
         return window.ShowDialog() == true ? input.Text : null;
     }
 
+    void OfferBackupToWindows(ArchiveIndex previous)
+    {
+        if (!preferences.RecycleZipBackup || previous.LastBackupPath is not string path || !File.Exists(path)) return;
+        try
+        {
+            // The shell may not support recycling on remote or removable volumes.
+            if (new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Fixed)
+            {
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
+                    Microsoft.VisualBasic.FileIO.UIOption.AllDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+                    Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException or ArgumentException)
+        {
+            if (!File.Exists(path)) return;
+        }
+        SetStatus("Backup kept at " + path, Path.GetDirectoryName(path));
+    }
+
     Task ChangeZipAsync(string title, Action<ArchiveIndex, CancellationToken> action)
     {
         if (!CanChangeZip) return Task.CompletedTask;
@@ -53,7 +75,7 @@ public partial class MainWindow
         {
             action(archive, token);
             var next = new Browser(ArchiveEngine.Open(archive.FilePath, token: token, codePage: archive.CodePage));
-            return () => { Display(next, null, folder); SetStatus(title + " complete"); };
+            return () => { Display(next, null, folder); SetStatus(title + " complete"); OfferBackupToWindows(archive); };
         });
     }
 

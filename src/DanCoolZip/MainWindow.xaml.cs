@@ -169,7 +169,7 @@ public partial class MainWindow : Window
         Caption.ToolTip = next.Archive.FilePath;
         Title = Caption.Text + " · DanCoolZip";
         Tree.ItemsSource = new[] { next.Root };
-        AddButton.IsEnabled = next.Editable;
+        AddButton.IsEnabled = next.CanAddOrDelete;
         GalleryButton.IsEnabled = next.Images.Any();
         ScanButton.IsEnabled = next.FileCount > 0;
         PreviewButton.IsEnabled = true;
@@ -285,7 +285,7 @@ public partial class MainWindow : Window
     {
         if (browser == null) return;
         int count = Files.SelectedItems.Count;
-        DeleteButton.IsEnabled = !blocked && browser.Editable && count > 0;
+        DeleteButton.IsEnabled = !blocked && browser.CanAddOrDelete && count > 0;
         ExtractButton.IsEnabled = !blocked && browser.Archive.Items.Count > 0;
         ExtractLabel.Text = count == 0 ? "Extract all" : "Extract selected";
         SetStatus(count > 0 ? $"{count:N0} selected" : Query.Text.Length > 0
@@ -342,6 +342,8 @@ public partial class MainWindow : Window
         ContextComment.IsEnabled = !blocked && one && node?.Item != null;
         ContextRename.IsEnabled = one && CanChangeZip;
         ContextFolder.IsEnabled = CanChangeZip;
+        ContextEditCopy.Header = file && Path.GetExtension(node!.Name).Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            ? "Edit nested ZIP…" : "Edit a working copy…";
         ContextEditCopy.IsEnabled = ContextReplace.IsEnabled = file && CanChangeZip;
         ContextInside.IsEnabled = !blocked && file && ArchiveFormats.IsArchive(node!.Name);
         ContextText.IsEnabled = !blocked && file && node!.Text;
@@ -431,8 +433,8 @@ public partial class MainWindow : Window
             return;
         }
         e.Effects = DragDropEffects.Copy;
-        DropTitle.Text = CanChangeZip && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0
-            ? "Add to ZIP" : IsArchive(paths) ? "Open archive" : "Create a new archive";
+        DropTitle.Text = !blocked && browser?.CanAddOrDelete == true && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0
+            ? "Add to archive" : IsArchive(paths) ? "Open archive" : "Create a new archive";
         DropCue.Visibility = Visibility.Visible;
     }
 
@@ -444,7 +446,7 @@ public partial class MainWindow : Window
         if (!draggingOut && job == null && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
             e.Handled = true;
-            if (CanChangeZip && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0)
+            if (!blocked && browser?.CanAddOrDelete == true && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0)
                 await EditAsync(paths, []);
             else await ReceiveAsync(paths);
         }

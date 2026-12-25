@@ -22,6 +22,10 @@ static partial class Program
             Check(ExplorerIntegration.IsInstalled(root, exe) && !ExplorerIntegration.IsInstalled(root, @"C:\Different.exe"), "Per-user Explorer registration and update");
             using (var command = root.OpenSubKey(@"Software\Classes\*\shell\DanCoolZip\shell\03Extract\command"))
                 Check(command?.GetValue("") as string == $"\"{exe}\" --extract \"%1\"", "Quoted extract command");
+            using (var caps = root.OpenSubKey(@"Software\DanCoolZip\Capabilities\FileAssociations"))
+                Check(caps?.GetValue(".bh") as string == "DanCoolZip.Archive", "BlakHole available in Open With");
+            using (var command = root.OpenSubKey(@"Software\Classes\*\shell\DanCoolZip\shell\10JoinFile\command"))
+                Check(command?.GetValue("") as string == $"\"{exe}\" --join-file \"%1\"", "Explorer join command");
             ExplorerIntegration.Remove(root);
             ExplorerIntegration.Remove(root);
             Check(!ExplorerIntegration.IsInstalled(root, exe), "Explorer integration removed");

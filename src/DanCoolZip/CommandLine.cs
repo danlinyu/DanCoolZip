@@ -24,9 +24,28 @@ internal static class CommandLine
                 Console.WriteLine(Path.GetFullPath(target));
                 return 0;
             }
-            if (args is ["split", var output, var size, .. var inputs] && inputs.Length > 0 && long.TryParse(size, out long bytes))
+            if (args is ["split-file", var source, var prefix, var length] && long.TryParse(length, out long partSize))
             {
-                Console.WriteLine(ArchiveEngine.CreateSplit(output, inputs, OutputFormat(output), PackingLevel.Normal, bytes));
+                Console.WriteLine(ArchiveEngine.SplitFile(source, prefix, partSize));
+                return 0;
+            }
+            if (args is ["join-file", var first, var joined])
+            {
+                Console.WriteLine(ArchiveEngine.JoinFile(first, joined));
+                return 0;
+            }
+            if (args is ["merge", "keep-both" or "skip" or "overwrite", var path, var folder])
+            {
+                using var archive = ArchiveEngine.Open(path);
+                var mode = args[1] switch { "skip" => ConflictMode.Skip, "overwrite" => ConflictMode.Overwrite, _ => ConflictMode.KeepBoth };
+                Console.WriteLine(ArchiveEngine.Merge(archive, null, folder, mode));
+                return 0;
+            }
+            if (args is ["split" or "span", var output, var size, .. var inputs] && inputs.Length > 0 && long.TryParse(size, out long bytes))
+            {
+                Console.WriteLine(args[0] == "span"
+                    ? ArchiveEngine.CreateSpannedZip(output, inputs, PackingLevel.Normal, bytes)
+                    : ArchiveEngine.CreateSplit(output, inputs, OutputFormat(output), PackingLevel.Normal, bytes));
                 return 0;
             }
             if (args is ["repair", var damaged, var recovered])
@@ -71,7 +90,10 @@ internal static class CommandLine
                 DanCoolZip --cli list|test|scan ARCHIVE
                 DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
                 DanCoolZip --cli create OUTPUT INPUT...
-                DanCoolZip --cli split OUTPUT BYTES INPUT...
+                DanCoolZip --cli split|span OUTPUT BYTES INPUT...
+                DanCoolZip --cli split-file SOURCE OUTPUT_BASE BYTES
+                DanCoolZip --cli join-file FIRST.001 OUTPUT
+                DanCoolZip --cli merge keep-both|skip|overwrite ARCHIVE EXISTING_FOLDER
                 DanCoolZip --cli repair|convert ARCHIVE NEW_OUTPUT
                 """);
             return args is ["help"] ? 0 : 2;

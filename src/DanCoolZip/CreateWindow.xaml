@@ -87,6 +87,8 @@
                     <ComboBox x:Name="Compression" VerticalContentAlignment="Center" Height="34" SelectedIndex="2" AutomationProperties.Name="Compression">
                         <ComboBoxItem Content="Store only"/><ComboBoxItem Content="Fast" ToolTip="For ZIP with Auto threads and no password, skip compression when a sample of a large file does not shrink."/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Maximum"/>
                     </ComboBox>
+                    <CheckBox x:Name="Traditional" Content="WinZip parts (.z01)" Visibility="Collapsed" Margin="0,8,0,0"
+                              ToolTip="With a split size, write .z01, .z02 and a final .zip instead of .zip.001."/>
                     <CheckBox x:Name="Solid" Content="Solid compression" IsChecked="True" Visibility="Collapsed"
                               ToolTip="Compress files together for a smaller archive. Turn off for faster access to individual files." Margin="0,8,0,0"/>
                 </StackPanel>

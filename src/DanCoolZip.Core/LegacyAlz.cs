@@ -1,4 +1,3 @@
-using System.IO.Hashing;
 using System.IO.Compression;
 using System.Text;
 
@@ -6,10 +5,18 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    private static void ReadAlz(BinaryReader reader, ZipArchive zip, CancellationToken token)
+    private static void ReadAlz(BinaryReader reader, ZipArchive zip, CancellationToken token, int? codePage)
     {
         if (reader.ReadUInt32() != 0x015a4c41) throw new InvalidDataException("Invalid ALZ signature.");
         _ = reader.ReadUInt32();
+        var input = reader.BaseStream;
+        if (input.Length >= 24)
+        {
+            input.Position = input.Length - 4;
+            if (reader.ReadUInt32() == 0x035a4c43)
+                throw new NotSupportedException("Split ALZ archives require all parts and the ALZ reader.");
+            input.Position = 8;
+        }
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (true)
@@ -19,7 +26,7 @@ public static partial class ArchiveEngine
             if (signature == 0x015a4c43)
             {
                 _ = reader.ReadUInt32(); _ = reader.ReadUInt32();
-                if (reader.ReadUInt32() != 0x035a4c43 || reader.ReadUInt32() != 0x025a4c43 || reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Invalid ALZ footer.");
+                if (reader.ReadUInt32() != 0x025a4c43 || reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Invalid ALZ footer.");
                 RejectFileParents(names, files);
                 return;
             }
@@ -39,34 +46,20 @@ public static partial class ArchiveEngine
                 packed = ReadAlzSize(reader, sizeBytes); unpacked = ReadAlzSize(reader, sizeBytes);
             }
             if (method is not (0 or 2)) throw new NotSupportedException("Unsupported ALZ compression method.");
-            if (packed > 64 * 1024 * 1024 || unpacked > 64 * 1024 * 1024) throw new NotSupportedException("ALZ entry exceeds 64 MiB.");
             byte[] nameBytes = reader.ReadBytes(nameLength);
             if (nameLength == 0 || nameBytes.Length != nameLength) throw new InvalidDataException("Invalid ALZ filename.");
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            string name = Encoding.GetEncoding(949, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(nameBytes).Replace('\\', '/');
+            string name = Encoding.GetEncoding(codePage ?? 949, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(nameBytes).Replace('\\', '/');
             string normalized = SafeName(name);
             if (normalized != name.TrimEnd('/') || !names.Add(normalized)) throw new InvalidDataException("Unsafe or duplicate ALZ filename.");
             bool directory = (attributes & 0x10) != 0;
             if (directory && (packed != 0 || unpacked != 0)) throw new InvalidDataException("Invalid ALZ directory.");
             if (!directory) files.Add(normalized);
             using var target = zip.CreateEntry(normalized + (directory ? "/" : "")).Open();
-            byte[] data = reader.ReadBytes((int)packed);
-            if ((ulong)data.Length != packed) throw new EndOfStreamException();
-            using var compressed = new MemoryStream(data, false);
-            using Stream decoded = method == 0 ? compressed : new DeflateStream(compressed, CompressionMode.Decompress);
-            var check = new Crc32();
-            ulong written = 0;
-            byte[] buffer = new byte[65536];
-            int n;
-            while ((n = decoded.Read(buffer)) != 0)
-            {
-                token.ThrowIfCancellationRequested();
-                written += (uint)n;
-                if (written > unpacked) throw new InvalidDataException("ALZ entry exceeds declared size.");
-                check.Append(buffer.AsSpan(0, n));
-                target.Write(buffer, 0, n);
-            }
-            if (written != unpacked || (sizeBytes != 0 && check.GetCurrentHashAsUInt32() != crc)) throw new InvalidDataException("ALZ entry size or checksum mismatch.");
+            if (packed > long.MaxValue) throw new InvalidDataException("Invalid ALZ size.");
+            using var compressed = new LegacyBoundedStream(reader.BaseStream, (long)packed);
+            using Stream decoded = method == 0 ? compressed : new DeflateStream(compressed, CompressionMode.Decompress, true);
+            CopyLegacyBlock(decoded, compressed, target, unpacked, crc, "ALZ", token);
         }
     }
 

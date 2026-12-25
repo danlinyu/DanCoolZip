@@ -8,6 +8,40 @@ namespace DanCoolZip.Tests;
 public class LegacyFormatTests
 {
     [Theory]
+    [InlineData(2, "425a6839314159265359fc89191800000008003fe02000220d0c0832621e0def29c177245385090fc8919180")]
+    [InlineData(4, "000000005d0000800000188c82b6c411345c4ee7107de0fffd148000")]
+    public void EggDecodesKnownCompressedBlocks(byte method, string hex)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string source = Path.Combine(dir, "test.egg"), destination = Path.Combine(dir, "out.zip");
+            byte[] packed = Convert.FromHexString(hex);
+            void Fixture(byte[] bytes, uint crc)
+            {
+                using var w = new BinaryWriter(File.Create(source));
+                w.Write(0x41474745u); w.Write((ushort)0x100); w.Write(1u); w.Write(0u); w.Write(0x08E28222u);
+                w.Write(0x0A8590E3u); w.Write(0u); w.Write(9ul);
+                w.Write(0x0A8591ACu); w.Write((byte)0); w.Write((ushort)5); w.Write("a.txt"u8); w.Write(0x08E28222u);
+                w.Write(0x02B50C13u); w.Write(method); w.Write((byte)0); w.Write(9u); w.Write((uint)bytes.Length); w.Write(crc); w.Write(0x08E28222u); w.Write(bytes); w.Write(0x08E28222u);
+            }
+            Fixture(packed, 0xCBF43926);
+            ArchiveEngine.ConvertLegacy(source, destination, default);
+            using (var zip = ZipFile.OpenRead(destination))
+            using (var reader = new StreamReader(zip.GetEntry("a.txt")!.Open())) Assert.Equal("123456789", reader.ReadToEnd());
+            File.Delete(destination);
+            Fixture(packed, 0);
+            Assert.ThrowsAny<Exception>(() => ArchiveEngine.ConvertLegacy(source, destination, default));
+            Assert.False(File.Exists(destination));
+            Fixture(packed[..3], 0xCBF43926);
+            Assert.ThrowsAny<Exception>(() => ArchiveEngine.ConvertLegacy(source, destination, default));
+            Assert.False(File.Exists(destination));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void EggExtractsStoredAndDeflateAndRejectsBadCrc(bool deflate)
@@ -110,7 +144,7 @@ public class MoreLegacyFormatTests
                 w.Write(0x015a4c41u); w.Write(10u); w.Write(0x015a4c42u);
                 w.Write((ushort)8); w.Write((byte)0); w.Write(0u); w.Write((byte)0x10); w.Write((byte)0);
                 w.Write((byte)(deflate ? 2 : 0)); w.Write((byte)0); w.Write(crc); w.Write((byte)packed.Length); w.Write((byte)data.Length); w.Write(Encoding.ASCII.GetBytes("item.txt")); w.Write(packed.ToArray());
-                w.Write(0x015a4c43u); w.Write(0u); w.Write(0u); w.Write(0x035a4c43u); w.Write(0x025a4c43u);
+                w.Write(0x015a4c43u); w.Write(0u); w.Write(0u); w.Write(0x025a4c43u);
             }
             Fixture(0xCBF43926);
             using (var index = ArchiveEngine.Open(source)) Assert.Equal(data, ArchiveEngine.Preview(index, 0));

@@ -11,6 +11,8 @@ public partial class MainWindow
 {
     internal async Task LaunchAsync(string[] args)
     {
+        if (args is ["--split-file", var split]) { await SplitFileAsync(split); return; }
+        if (args is ["--join-file", var first]) { await JoinFileAsync(first); return; }
         if (args is ["--quick-zip" or "--quick-7z", var source])
         {
             await QuickCreateAsync(source, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
@@ -56,7 +58,8 @@ public partial class MainWindow
         EditMenu.IsEnabled = CanChangeZip;
         InfoItem.IsEnabled = browser != null;
         ConvertItem.IsEnabled = !blocked && browser != null && !browser.Archive.Items.Any(i => i.Encrypted);
-        EncodingItem.IsEnabled = !blocked && browser?.Archive is { Format: "ZIP", IsSplit: false };
+        EncodingItem.IsEnabled = !blocked && browser?.Archive.Format is "ZIP" or "BH" or "ALZ";
+        MergeItem.IsEnabled = !blocked && browser != null && ExtractButton.IsEnabled;
         SmartItem.IsEnabled = !blocked && browser is { ReadOnly: false } && ExtractButton.IsEnabled;
         ScanItem.IsEnabled = browser != null && ScanButton.IsEnabled;
         GalleryItem.IsEnabled = browser != null && GalleryButton.IsEnabled;
@@ -103,7 +106,7 @@ public partial class MainWindow
 
     private async void RepairClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Choose a damaged ZIP", Filter = "ZIP archives|*.zip|All files|*.*" };
+        var dialog = new OpenFileDialog { Title = "Choose a damaged ZIP", Filter = "ZIP and ZIPX archives|*.zip;*.zipx|All files|*.*" };
         if (browser?.Archive is { Format: "ZIP", IsSplit: false } archive)
             dialog.FileName = archive.FilePath;
         if (dialog.ShowDialog(this) == true) await ChooseRepairAsync(dialog.FileName);

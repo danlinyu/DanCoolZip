@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using DanCoolZip.Core;
 using Microsoft.Win32;
@@ -44,16 +45,57 @@ public partial class MainWindow
             return () => copy = Path.Combine(folder, file.Path);
         });
         if (copy == null) return;
+        bool nested = Path.GetExtension(copy).Equals(".zip", StringComparison.OrdinalIgnoreCase);
         try
         {
-            // Show the folder. Never launch an archive member or automate the editor.
-            Process.Start(new ProcessStartInfo(Path.GetDirectoryName(copy)!) { UseShellExecute = true });
+            byte[] original = await FileDigest(copy);
+            if (nested)
+            {
+                var child = new MainWindow(false) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+                child.Loaded += async (_, _) =>
+                {
+                    await child.OpenAsync(copy);
+                    if (child.browser == null) child.Close();
+                };
+                child.ShowDialog();
+            }
+            else
+            {
+                // Leave the choice of editor to the user. Never launch an archive member.
+                Process.Start(new ProcessStartInfo(Path.GetDirectoryName(copy)!) { UseShellExecute = true });
+                if (MessageBox.Show(this, $"Edit and save the copy in your editor, then close the file.\n\n{copy}\n\nChoose OK to check for changes.",
+                    "Working copy", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+            }
+            byte[] edited = await FileDigest(copy);
+            if (original.AsSpan().SequenceEqual(edited))
+            {
+                SetStatus("Working copy unchanged. ZIP kept as is.", Path.GetDirectoryName(copy));
+                return;
+            }
+            if (!CanChangeZip || browser?.Archive != archive) return;
+            if (MessageBox.Show(this, $"Replace {file.Path} in {browser.Root.Name} with the edited copy?\n\n{copy}\n\nThe working copy stays on disk.",
+                "Update ZIP", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                await ImportWorkingCopyAsync(file.Path, copy, nested);
         }
-        catch (Exception ex) { SetStatus(ex.Message); }
-        var answer = MessageBox.Show(this,
-            $"Edit and save this copy in your editor, then close the file.\n\n{copy}\n\nChoose OK to replace the ZIP entry. Cancel keeps the ZIP unchanged. Your copy stays on disk.",
-            "Update " + file.Name, MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel);
-        if (answer == MessageBoxResult.OK && browser?.Archive == archive)
-            await ChangeZipAsync("Update from working copy", (a, t) => ArchiveEngine.ReplaceZipFile(a, file.Path, copy, t));
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Working copy", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
+
+    static async Task<byte[]> FileDigest(string path)
+    {
+        await using var input = File.OpenRead(path);
+        return await SHA256.HashDataAsync(input);
+    }
+
+    internal Task ImportWorkingCopyAsync(string name, string path, bool nested) =>
+        ChangeZipAsync("Update from working copy", (archive, token) =>
+        {
+            using var guard = File.OpenRead(path);
+            if (nested)
+            {
+                using var child = ArchiveEngine.Open(path, token: token);
+                if (!child.CanEditZip) throw new InvalidDataException("The edited copy must be a single unencrypted ZIP.");
+                ArchiveEngine.Test(child, token: token);
+            }
+            ArchiveEngine.ReplaceZipFile(archive, name, path, token);
+        });
 }

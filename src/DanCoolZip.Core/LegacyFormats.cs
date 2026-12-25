@@ -1,4 +1,3 @@
-using System.IO.Hashing;
 using System.IO.Compression;
 using System.Text;
 
@@ -6,7 +5,22 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    internal static void ConvertLegacy(string source, string destination, CancellationToken token)
+    internal static void ConvertLegacy(string source, string destination, CancellationToken token, int? codePage = null)
+    {
+        string extension = Path.GetExtension(source).ToLowerInvariant();
+        bool enhanced = extension is ".egg" or ".alz" && File.Exists(EggDecoder);
+        try
+        {
+            ConvertRecords(source, destination, token, codePage, false);
+        }
+        catch (NotSupportedException) when (enhanced)
+        {
+            // Restart in a new container. A method change can occur after ordinary entries.
+            ConvertRecords(source, destination, token, codePage, true);
+        }
+    }
+
+    private static void ConvertRecords(string source, string destination, CancellationToken token, int? codePage, bool useHelper)
     {
         bool created = false;
         try
@@ -16,13 +30,15 @@ public static partial class ArchiveEngine
             using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
             created = true;
             using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+            if (useHelper) { ReadEggHelper(source, zip, token); return; }
             switch (Path.GetExtension(source).ToLowerInvariant())
             {
                 case ".zpaq": ReadZpaq(source, zip, token); break;
                 case ".pea": ReadPea(input, zip, token); break;
                 case ".deb": ReadDebian(input, zip, token); break;
                 case ".egg": ReadEgg(reader, zip, token); break;
-                case ".alz": ReadAlz(reader, zip, token); break;
+                case ".bh": ReadBh(input, zip, token, codePage); break;
+                case ".alz": ReadAlz(reader, zip, token, codePage); break;
                 case ".asar": ReadAsar(reader, zip, token); break;
                 case ".uu": case ".uue": case ".xxe": ReadTextArchive(input, zip, Path.GetExtension(source).Equals(".xxe", StringComparison.OrdinalIgnoreCase), token); break;
                 default: throw new NotSupportedException("This legacy archive format is not supported.");
@@ -133,27 +149,12 @@ public static partial class ArchiveEngine
                 byte method = r.ReadByte(); _ = r.ReadByte();
                 uint unpacked = r.ReadUInt32(), packed = r.ReadUInt32(), crc = r.ReadUInt32();
                 if (r.ReadUInt32() != end) throw new InvalidDataException("Invalid EGG block marker.");
-                if (packed > 64 * 1024 * 1024 || unpacked > 64 * 1024 * 1024) throw new NotSupportedException("EGG block exceeds 64 MiB.");
-                if (method > 1) throw new NotSupportedException("Unsupported EGG compression method.");
-                byte[] compressed = r.ReadBytes((int)packed);
-                if (compressed.Length != packed) throw new EndOfStreamException();
-                using var memory = new MemoryStream(compressed, false);
-                using Stream decoded = method == 0 ? memory : new DeflateStream(memory, CompressionMode.Decompress);
-                var check = new Crc32();
-                long count = 0;
-                byte[] buffer = new byte[65536];
-                int n;
-                while ((n = decoded.Read(buffer)) != 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    count += n;
-                    if (count > unpacked) throw new InvalidDataException("EGG block exceeds declared size.");
-                    check.Append(buffer.AsSpan(0, n));
-                    target.Write(buffer, 0, n);
-                }
-                if (count != unpacked || check.GetCurrentHashAsUInt32() != crc) throw new InvalidDataException("EGG block size or checksum mismatch.");
-                written += (ulong)count;
-                if (written > expected) throw new InvalidDataException("EGG file exceeds declared size.");
+                if (method is not (0 or 1 or 2 or 4)) throw new NotSupportedException("Unsupported EGG compression method.");
+                if (unpacked > expected - written) throw new InvalidDataException("EGG file exceeds declared size.");
+                using var compressed = new LegacyBoundedStream(r.BaseStream, packed);
+                using Stream decoded = CreateEggDecoder(method, compressed, unpacked);
+                CopyLegacyBlock(decoded, compressed, target, unpacked, crc, "EGG", token);
+                written += unpacked;
             }
             if (written != expected) throw new InvalidDataException("EGG file size mismatch.");
         }

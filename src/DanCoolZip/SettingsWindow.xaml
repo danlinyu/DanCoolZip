@@ -1,6 +1,6 @@
 <Window x:Class="DanCoolZip.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource BaseWindow}"
-        Title="Settings" Icon="{StaticResource Logo}" ShowInTaskbar="False" Width="520" Height="590"
+        Title="Settings" Icon="{StaticResource Logo}" ShowInTaskbar="False" Width="550" Height="620"
         MinWidth="480" MinHeight="540" WindowStartupLocation="CenterOwner">
     <Grid>
         <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -17,6 +17,8 @@
                 <CheckBox x:Name="Smart" Content="Use smart extraction by default" Margin="0,0,0,4"/>
                 <TextBlock Text="Place a single file directly in the chosen folder." Style="{StaticResource Hint}" Margin="20,0,0,12" TextWrapping="Wrap"/>
                 <CheckBox x:Name="Backup" Content="Back up ZIP archives before editing"/>
+                <CheckBox x:Name="Recycle" Margin="20,8,0,0" IsEnabled="{Binding IsChecked, ElementName=Backup}"
+                          Content="Send the backup to the Recycle Bin after a successful edit"/>
                 <Grid Margin="0,20,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <StackPanel><TextBlock Text="Default creation format" Style="{StaticResource Heading}" Margin="0,0,0,7"/><ComboBox x:Name="Format" Height="34" VerticalContentAlignment="Center" AutomationProperties.Name="Default creation format"/></StackPanel>

@@ -50,7 +50,9 @@ public static partial class ArchiveEngine
             Test(edited, token: token);
             token.ThrowIfCancellationRequested();
             EnsureUnchanged(archive);
-            File.Replace(temp, archive.FilePath, archive.BackupName);
+            string? backup = archive.BackupName;
+            File.Replace(temp, archive.FilePath, backup);
+            archive.LastBackupPath = backup;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

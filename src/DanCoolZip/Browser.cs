@@ -13,6 +13,7 @@ internal sealed class Browser
     public int FolderCount => folders.Count - 1;
     public long Size { get; }
     public bool ReadOnly { get; set; }
+    public bool CanAddOrDelete => !ReadOnly && (Archive.CanEditZip || ArchiveEngine.CanRepack(Archive));
     public bool Editable => !ReadOnly && Archive.CanEditZip;
 
     readonly Dictionary<string, Node> folders = new(StringComparer.OrdinalIgnoreCase);

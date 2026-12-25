@@ -21,9 +21,16 @@ static partial class Program
                 create.Split.IsEnabled == ArchiveFormats.SupportsSplit(format) &&
                 CommandLine.OutputFormat("test" + ArchiveFormats.Suffixes[(int)format]) == format, "Options for " + format);
         }
+        create.Format.SelectedIndex = (int)ArchiveKind.Zip;
+        create.Traditional.IsChecked = true;
+        create.Split.Text = "None";
+        Check(!create.ReadLimits(), "Traditional split ZIP needs a size");
+        create.Split.Text = "10";
+        Check(create.Traditional.IsVisible && create.ReadLimits() && create.Error.Text.Length == 0 && create.VolumeBytes == 10 * 1048576, "WinZip parts option");
+        await Capture(create, "create-winzip");
         create.Close();
 
-        var preferences = new Preferences { DefaultFormat = ArchiveKind.Tgz, BackupZip = true, Threads = 3, Accent = "Teal", SmartExtract = true };
+        var preferences = new Preferences { DefaultFormat = ArchiveKind.Tgz, BackupZip = true, RecycleZipBackup = true, Threads = 3, Accent = "Teal", SmartExtract = true };
         var prefs = Path.Combine(root, "prefs.json");
         preferences.Write(prefs);
         Check(Preferences.Read(prefs) == preferences, "Export and import settings");
@@ -33,7 +40,7 @@ static partial class Program
         var settings = new SettingsWindow(preferences);
         Show(settings);
         await Capture(settings, "settings");
-        Check(settings.Smart.IsChecked == true && settings.Backup.IsChecked == true && settings.Threads.Text == "3" &&
+        Check(settings.Smart.IsChecked == true && settings.Backup.IsChecked == true && settings.Recycle.IsChecked == true && settings.Threads.Text == "3" &&
             settings.Format.SelectedIndex == (int)ArchiveKind.Tgz, "Settings controls reflect saved choices");
         settings.Close();
 
@@ -48,9 +55,20 @@ static partial class Program
         Check(export.Length == 1 && File.ReadAllText(export[0]) == "original", "Prepare file bytes for clipboard and drag out");
         await main.LaunchAsync(["--smart", zip]);
         Check(File.ReadAllText(Path.Combine(root, "Daily notes (1).txt")) == "original", "Smart extraction keeps both files");
+        await main.MergeToAsync(root, ConflictMode.KeepBoth);
+        Check(File.ReadAllText(Path.Combine(root, "Daily notes (2).txt")) == "original", "Merge preserves existing names");
+        string outer = Path.Combine(root, "outer.zip");
+        ArchiveEngine.Create(outer, [zip], ArchiveKind.Zip, PackingLevel.Normal);
+        await main.OpenAsync(outer);
+        string copy = Path.Combine(root, "working.zip");
+        File.Copy(zip, copy);
+        using (var child = ArchiveEngine.Open(copy)) ArchiveEngine.RenameZip(child, "Daily notes.txt", "Changed.txt");
+        await main.ImportWorkingCopyAsync(Path.GetFileName(zip), copy, true);
+        using (var updated = ArchiveEngine.Open(outer))
+            Check(ArchiveEngine.Preview(updated, 0).SequenceEqual(File.ReadAllBytes(copy)), "Changed nested ZIP is saved to its parent");
         await main.LaunchAsync(["--quick-7z", sample]);
         var seven = Path.ChangeExtension(sample, ".7z");
-        Check(File.Exists(seven) && !main.AddButton.IsEnabled, "Quick 7z opens read-only");
+        Check(File.Exists(seven) && main.AddButton.IsEnabled, "Quick 7z allows changes with a backup");
         var nested = new MainWindow(false, zip);
         Show(nested);
         await nested.OpenAsync(zip);

@@ -69,7 +69,15 @@ public static partial class ArchiveEngine
                     {
                         input.Position = dataStart;
                         using var bounded = new RepairInput(input, compressed);
-                        using var decoded = method == 8 ? new DeflateStream(bounded, CompressionMode.Decompress) : (Stream)bounded;
+                        using Stream decoded = method switch
+                        {
+                            0 => bounded,
+                            8 => new DeflateStream(bounded, CompressionMode.Decompress),
+                            12 => SharpCompress.Compressors.BZip2.BZip2Stream.Create(bounded, SharpCompress.Compressors.CompressionMode.Decompress, true),
+                            93 => new ZstdSharp.DecompressionStream(bounded, checkEndOfStream: true),
+                            95 => new SharpCompress.Compressors.Xz.XZStream(bounded),
+                            _ => throw new InvalidDataException()
+                        };
                         var checksum = new Crc32();
                         int n;
                         while ((n = decoded.Read(buffer)) > 0)
@@ -82,7 +90,8 @@ public static partial class ArchiveEngine
                         if (temp.Length != size || checksum.GetCurrentHashAsUInt32() != crc)
                             throw new InvalidDataException();
                     }
-                    catch (InvalidDataException)
+                    catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or ZstdSharp.ZstdException
+                        or SharpCompress.Common.SharpCompressException)
                     {
                         skipped++;
                         // A damaged compressed length may span the next local header.
@@ -106,9 +115,9 @@ public static partial class ArchiveEngine
                     recovered++;
                 }
             }
-            if (recovered == 0) throw new InvalidDataException("No intact, unencrypted Stored or Deflate files were found.");
+            if (recovered == 0) throw new InvalidDataException("No intact, supported, unencrypted files were found.");
             progress?.Report(new("Checking the recovered ZIP"));
-            var check = Open(stage, token: token);
+            using var check = Open(stage, token: token);
             Test(check, token: token);
             var zone = ReadInternetZone(source);
             if (zone != null) File.WriteAllBytes(stage + ":Zone.Identifier", zone);
@@ -206,7 +215,7 @@ public static partial class ArchiveEngine
 
         string? name = null;
         bool directory = false;
-        if ((flags & 1) == 0 && method is 0 or 8 && size >= 0)
+        if ((flags & 1) == 0 && method is 0 or 8 or 12 or 93 or 95 && size >= 0)
         {
             try
             {
@@ -217,14 +226,17 @@ public static partial class ArchiveEngine
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidDataException) { }
         }
-        DateTimeOffset? modified = null;
+        return new(name, directory, method, DosTimestamp(date, clock), crc, compressed, size, dataStart, next);
+    }
+
+    private static DateTimeOffset? DosTimestamp(ushort date, ushort clock)
+    {
         try
         {
-            modified = new DateTime(1980 + (date >> 9), (date >> 5) & 15, date & 31,
+            return new DateTime(1980 + (date >> 9), (date >> 5) & 15, date & 31,
                 clock >> 11, (clock >> 5) & 63, (clock & 31) * 2, DateTimeKind.Local);
         }
-        catch (ArgumentOutOfRangeException) { }
-        return new(name, directory, method, modified, crc, compressed, size, dataStart, next);
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
     private static bool ReadZip64(ReadOnlySpan<byte> extra, ref long size, ref long compressed)

@@ -46,6 +46,42 @@ public sealed class ZipRepairTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => ArchiveEngine.RepairZip(source, Path.Combine(root, "cancel.zip"), token: cts.Token));
         Assert.Equal(original, File.ReadAllBytes(source)); Assert.Equal("existing", File.ReadAllText(Output));
     }
+    [Theory]
+    [InlineData(12, "425a6839314159265359fc89191800000008003fe02000220d0c0832621e0def29c177245385090fc8919180")]
+    [InlineData(93, "28b52ffd2009490000313233343536373839")]
+    [InlineData(95, "fd377a585a000004e6d6b4460200210116000000742fe5a301000831323334353637383900000000fa3919dfbbc95d99000121096c18c5d51fb6f37d010000000004595a")]
+    public void RecoversExtendedMethodsAndSkipsDamagedRecords(ushort method, string hex)
+    {
+        string source = Path.Combine(root, "broken.zipx");
+        byte[] compressed = Convert.FromHexString(hex);
+        using (var w = new BinaryWriter(File.Create(source)))
+        {
+            foreach (var name in new[] { "bad", "one" })
+            {
+                w.Write(0x04034b50);
+                w.Write((ushort)63);
+                w.Write((ushort)0);
+                w.Write(method);
+                w.Write(0u);
+                w.Write(0xcbf43926u);
+                w.Write(compressed.Length);
+                w.Write(9);
+                w.Write((ushort)3);
+                w.Write((ushort)0);
+                w.Write(System.Text.Encoding.ASCII.GetBytes(name));
+                var payload = compressed.ToArray();
+                if (name == "bad") payload[0] ^= 1;
+                w.Write(payload);
+            }
+        }
+        var result = ArchiveEngine.RepairZip(source, Output);
+        Assert.Equal(1, result.Recovered);
+        Assert.Equal(1, result.Skipped);
+        using var archive = ArchiveEngine.Open(Output);
+        Assert.Equal("one", Assert.Single(archive.Items).Path);
+        Assert.Equal("123456789"u8.ToArray(), ArchiveEngine.Preview(archive, 0));
+    }
+
     private static int Find(byte[] bytes, byte[] pattern)
     { for (int i = 0; i <= bytes.Length - pattern.Length; i++) if (bytes.AsSpan(i, pattern.Length).SequenceEqual(pattern)) return i; throw new Exception(); }
 }

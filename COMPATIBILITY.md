@@ -1,6 +1,6 @@
-# DanCoolZip 0.3.0 compatibility
+# DanCoolZip 0.4.0 compatibility
 
-DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows format list](https://en.bandisoft.com/bandizip/), [edition table](https://en.bandisoft.com/bandizip/help/edition-comparison/) and [Windows help](https://en.bandisoft.com/bandizip/help/). Keep another reader for BH and for variants outside the limits below.
+DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows format list](https://en.bandisoft.com/bandizip/), [edition table](https://en.bandisoft.com/bandizip/help/edition-comparison/) and [Windows help](https://en.bandisoft.com/bandizip/help/). Keep another reader for unsupported variants. BH support is experimental.
 
 ## Create
 
@@ -8,7 +8,7 @@ A separate 7-Zip installation tested and extracted a sample of each of the 13 ou
 
 | Format | What the writer produces |
 | --- | --- |
-| ZIP | Unicode names, optional AES-256 protection and numbered parts |
+| ZIP | Unicode names, optional AES-256 protection, numbered parts and traditional .z01 volumes |
 | 7Z | LZMA2, optional solid compression, encrypted filenames with a password and numbered parts |
 | ZIPX | XZ method 95 for files. Choose ZIP or 7z for 4 GiB or more or 65,535 entries or more |
 | EXE | A Windows self-extractor with a 7z payload and no post-extraction command |
@@ -36,13 +36,16 @@ The table groups all 48 input labels from Bandisoft, counting TBZ/TBZ2 once. Eac
 | BIN | Constructed raw CD track with a known ISO. Mode 1 and Mode 2 Form 1 sector tests. No audio or mixed tracks |
 | DAA(1.0), ISZ | Constructed images of a known ISO. Single-volume unencrypted DAA 1.0 with standard 76-byte header or ISZ with 2048-byte sectors and a chunk table. Vendor-produced images still need testing |
 | AES | AES Crypt test with a supplied password. This is separate from ZIP and 7z encryption |
-| ACE, PMA | Stored entries only. Constructed ACE and external PMA level 0 samples. Compressed entries are unsupported |
-| ALZ, EGG | Constructed stored and Deflate samples with CRC checks. Single unencrypted archives. Limit of 64 MiB per ALZ entry or EGG block. No solid EGG |
+| ACE | Stored and basic LZ77 compression. With the optional decoder, ACE 1 and 2 samples matched their original bytes. No filter switches, cross-entry solid history, encrypted entries or split sets. ASCII names. Compressed entries are limited to 256 MiB before and after decoding |
+| PMA | Stored PM0, PM1 and PM2 from PMARC. Level 0 with ASCII names and no extensions. A CP/M name with an empty extension loses its trailing dot on Windows |
+| ALZ, EGG | Tested 12 ALZ and 18 EGG archives, including split sets, empty files and non-English names. Built-in readers stream stored and Deflate data, plus EGG BZip2 and LZMA. The optional helper adds modified ALZ BZip2, AZO, solid EGG and split support. Eight more samples opened with known passwords. Protected views use up to 128 MiB of ZIP data. The helper times out after five minutes |
 | UU, UUE, XXE | Known text encodings with begin and end markers |
 | ASAR | Constructed Electron package with embedded files and SHA-256 checks. No links or external unpacked files |
 | PEA | Eight PeaZip samples. Single-volume, little-endian PEA 1.x with stored or PCOMPRESS data. Supports no checksum, CRC-32, SHA-256 and SHA-512. No encrypted streams |
 | ZPAQ | Requires the optional reader. External unencrypted single and multi-revision backups matched the latest live files. No rollback. Limits of 256 MiB per segment, 512 MiB for the declared model and five minutes per read |
-| BH | Unsupported. No verified BlakHole decoder or compatible reference sample |
+| BH | Experimental. Four generated BlakHole samples passed for stored entries and raw Deflate methods 2 and 8. The reader checks record lengths, paths, expanded sizes and CRC-32. Methods 1 and 3 and encrypted entries remain unsupported. No original producer sample or independent BH reader check |
+
+For BH, REA and GNU objdump provided read-only evidence for the record layout. The reader is independent and needs no Bandizip installation. External samples for other legacy formats came from [lhasa](https://github.com/fragglet/lhasa/tree/master/test/archives), [unarc-rs](https://github.com/mkrueger/unarc-rs), [unalz](https://github.com/alkegi/unalz) and [unegg](https://github.com/alkegi/unegg).
 
 The disc readers follow the [ISZ specification](https://www.ezbsystems.com/isz/iszspec.txt) and [DAA 1.0 format description](https://isc.sans.edu/diary/rss/25246). The other readers use the [PEA specification](https://peazip.github.io/pea_help.pdf) and [ZPAQ level 2 specification](https://mattmahoney.net/dc/zpaq206.pdf).
 
@@ -50,17 +53,17 @@ The disc readers follow the [ISZ specification](https://www.ezbsystems.com/isz/i
 
 | Task | DanCoolZip behavior | Remaining differences |
 | --- | --- | --- |
-| Explore and extract | Browse folders, expand the selected path, search, preview, select, drag out, copy files and open nested archives | Drag-out and nested browsing use temporary files. Nested copies are read-only. No direct streaming to a drop target |
-| Extract here | Smart mode avoids an extra folder for one file or one shared top folder. Collisions receive numbers | No merge, overwrite or interactive conflict rules |
-| Process several archives | Test, scan or extract up to three archives concurrently. Each has its own result | No parallel extraction of separate entries within one archive |
-| Modify an archive | A single unencrypted ZIP can add, delete, rename, replace, create folders and update comments. Test the copy before replacement. Optional dated backup | Other containers, split sets and encrypted archives need a new archive. Changed ZIPX members can use Deflate. Backups stay beside the original. No automatic Recycle Bin operation |
-| Edit a document | Edit UTF-8 text up to 4 MiB inside a ZIP. For other files, save a working copy and confirm the import | No automatic editor launch, change watcher or save-back from nested archives |
-| Names and details | Automatic detection and manual code pages for ordinary ZIP names. Show available comments, method, CRC and sizes | The code page override excludes ZIP64 and split directories. Other formats depend on native metadata |
+| Explore and extract | Browse folders, expand the selected path, search, preview, select, drag out, copy files and open nested archives | Drag-out and ordinary nested browsing use temporary files. No direct streaming to a drop target |
+| Extract here | Smart mode avoids an extra folder for one file or one shared top folder. The separate merge command offers Keep both, Skip and Overwrite | One policy applies to the selection. No prompt per file. Overwrite stops on a file and folder type conflict |
+| Process several archives | Test, scan or extract up to three archives concurrently. A single unencrypted ZIP can extract independent entries with up to four readers | Other formats, encrypted ZIPs and split sets use one reader per archive |
+| Modify an archive | A single unencrypted ZIP can add, delete, rename, replace, create folders and update comments. ZIP backups can stay beside the archive or go to the Recycle Bin on fixed drives. Single unencrypted .7z and .tar files support add and delete with a verified rebuild and dated backup | Rebuilding can change compression and metadata. Other containers, split sets and encrypted archives need a new archive. Changed ZIPX members can use Deflate |
+| Edit a document | Edit UTF-8 text up to 4 MiB inside a ZIP. Save a working copy and confirm changes, including a ZIP inside another ZIP | No automatic external editor launch or continuous monitoring |
+| Names and details | ZIP64 and numbered ZIPs support manual code pages and verified Unicode fields. BH and ordinary ALZ offer code pages | A traditional split ZIP needs its directory on the last part for the override. The ALZ helper uses its own name decoder |
 | Compression | Choose levels, thread limits up to 64, solid 7z and Fast ZIP sampling. Fast ZIP allows shared reads and checks size and timestamp changes | No snapshot of exclusively locked files. No claim of matching another app's speed. Large archive limits need load tests |
-| Split and join | Create numbered ZIP or 7z sets. Read the parts together. Also read traditional split ZIP sets | No writer for traditional .z01 sets or separate raw file splitter |
-| Explorer | Per-user classic submenu, quick ZIP and 7z, smart extraction, Open With and Send to | Windows 11 may require Show more options. Windows controls default apps. No Explorer preview extension |
+| Split and join | Create numbered ZIP or 7z sets and traditional .z01 sets. Split and join raw files with a separate SHA-256 check | Traditional writing needs a classic ZIP and a directory that fits one volume. Minimum part size is 64 KiB. Use numbered parts for ZIP64 |
+| Explorer | Per-user classic submenu, quick ZIP and 7z, smart extraction, file splitting and joining, Open With and Send to | Windows 11 may require Show more options. Windows controls default apps. No Explorer preview extension |
 | Scan for malware | Ask the Windows antimalware provider to scan contents. A reported threat blocks the open view | Requires a working provider. Scans are on demand. A clean result cannot guarantee safety |
-| Repair ZIP | Recover intact, unencrypted stored and Deflate records with usable metadata to a new file | No repair of other formats, encrypted records or missing payload bytes |
+| Repair ZIP | Recover intact, unencrypted stored, Deflate, BZip2, Zstandard and XZ records with usable metadata to a new file | No repair of other formats, encrypted records or missing payload bytes |
 | Manage passwords | Save known passwords under the Windows account with an optional master password. Select one in the dialog | No forgotten-password recovery |
 | Images | Preview and browse the thumbnail gallery without launching members | File, pixel and supported-image limits apply |
 | Preferences and automation | Accent colors, history, compression settings, JSON import and export, and a command-line mode | DanCoolZip uses its own switches and preference files. No settings migration, enterprise deployment tools or automatic updates |
