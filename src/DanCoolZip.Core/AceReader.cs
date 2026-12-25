@@ -20,6 +20,15 @@ public static partial class ArchiveEngine
 
     private sealed class AceFilterRequiredException() : NotSupportedException("This archive requires the extended ACE reader.");
 
+    private static bool AceDirectory(ReadOnlySpan<byte> header)
+    {
+        uint attributes = BinaryPrimitives.ReadUInt32LittleEndian(header[15..]);
+        if ((attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.Device)) != 0 ||
+            (attributes >> 16 & 0xf000) == 0xa000)
+            throw new InvalidDataException("ACE links and devices are not supported.");
+        return (attributes & (uint)FileAttributes.Directory) != 0;
+    }
+
     private static void ConvertBasicAce(string source, string destination, CancellationToken token, int? codePage)
     {
         using (var probe = File.OpenRead(source))
@@ -73,7 +82,7 @@ public static partial class ArchiveEngine
                 if ((flags & 1) == 0 || length < 31) throw new InvalidDataException("Invalid ACE file header.");
                 uint packed = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(3));
                 uint size = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(7));
-                uint attr = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(15));
+                bool directory = AceDirectory(h);
                 uint crcExpected = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(19));
                 bool compressed = h[23] != 0;
                 if (h[23] > 2 || compressed && (!File.Exists(AceDecoder) || solid && previousData))
@@ -82,7 +91,6 @@ public static partial class ArchiveEngine
                 if (nameLength == 0 || nameLength > length - 31) throw new InvalidDataException("Invalid ACE filename.");
                 var rawName = h.AsSpan(31, nameLength);
                 string name = DecodeAceName(rawName, codePage).Replace('\\', '/');
-                bool directory = (attr & 0x10) != 0;
                 name = directory ? name.TrimEnd('/') : name;
                 if (SafeName(name) != name || !names.Add(name)) throw new InvalidDataException("Unsafe or duplicate ACE name.");
                 if (!directory) files.Add(name);
@@ -194,7 +202,7 @@ public static partial class ArchiveEngine
                         throw new InvalidDataException("Invalid ACE continuation.");
                     uint packed = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(3));
                     uint entrySize = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(7));
-                    bool isDirectory = (BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(15)) & 0x10) != 0;
+                    bool isDirectory = AceDirectory(h);
                     int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(29));
                     if (nameLength == 0 || nameLength > h.Length - 31) throw new InvalidDataException("Invalid ACE filename.");
                     byte[] name = h.AsSpan(31, nameLength).ToArray();

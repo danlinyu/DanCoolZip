@@ -1,4 +1,4 @@
-# DanCoolZip 0.5.0 compatibility
+# DanCoolZip 0.5.1 compatibility
 
 DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows format list](https://en.bandisoft.com/bandizip/), [edition table](https://en.bandisoft.com/bandizip/help/edition-comparison/) and [Windows help](https://en.bandisoft.com/bandizip/help/). Keep another reader for unsupported variants. For BlakHole, the table distinguishes producer samples from generated tests.
 
