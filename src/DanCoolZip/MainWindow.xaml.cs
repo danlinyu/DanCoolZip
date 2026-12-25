@@ -1,0 +1,396 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using DanCoolZip.Core;
+using Microsoft.Win32;
+
+namespace DanCoolZip;
+
+public partial class MainWindow : Window
+{
+    const string Extensions = "*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.xz;*.bz2;*.cab;*.iso;*.jar;*.apk;*.wim;*.zipx;*.001";
+    readonly RecentArchives recent;
+    readonly Stack<Node> history = [];
+    readonly SemaphoreSlim reader = new(1);
+    Browser? browser;
+    Node? current;
+    string? password;
+    string? extracted;
+    CancellationTokenSource? job;
+    CancellationTokenSource? preview;
+    bool changingFolder;
+
+    public MainWindow() : this(true) { }
+
+    internal MainWindow(bool remember)
+    {
+        recent = new RecentArchives(remember);
+        InitializeComponent();
+        RefreshHome();
+        SizeChanged += (_, _) => FitPanels();
+        StateChanged += (_, _) =>
+        {
+            bool zoomed = WindowState == WindowState.Maximized;
+            MaximizeButton.Content = zoomed ? "\uE923" : "\uE922";
+            Frame.Margin = new Thickness(zoomed ? 7 : 0);
+        };
+        if (remember)
+            Loaded += async (_, _) =>
+            {
+                var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
+                if (paths.Length > 0) await ReceiveAsync(paths);
+            };
+    }
+
+    void RefreshHome()
+    {
+        Recents.ItemsSource = recent.Paths.Select(p => new FileInfo(p)).ToList();
+        RecentPanel.Visibility = Visible(recent.Paths.Count > 0);
+        FitPanels();
+    }
+
+    void FitPanels()
+    {
+        bool small = ActualHeight < 610;
+        HomeArt.Height = recent.Paths.Count == 0 ? (small ? 112 : 146) : (small ? 65 : 103);
+        Recents.MaxHeight = small ? 42 : 126;
+        Inspector.Width = Math.Clamp(ActualWidth * .27, 218, 360);
+        if (ActualWidth < 940) TreeColumn.Width = new GridLength(160);
+        else if (TreeColumn.Width.Value == 160) TreeColumn.Width = new GridLength(212);
+    }
+
+    static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+    void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    void MaximizeClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    void CloseClick(object sender, RoutedEventArgs e) => Close();
+
+    void OnClosing(object? sender, CancelEventArgs e)
+    {
+        preview?.Cancel();
+        if (job == null) return;
+        e.Cancel = true;
+        CancelClick(this, new RoutedEventArgs());
+    }
+
+    void HomeClick(object sender, RoutedEventArgs e)
+    {
+        if (job != null) return;
+        preview?.Cancel();
+        browser = null;
+        password = null;
+        current = null;
+        history.Clear();
+        Tree.ItemsSource = null;
+        Files.ItemsSource = null;
+        Query.Clear();
+        ResetInspector();
+        SetPreview(false);
+        Workspace.Visibility = Visibility.Collapsed;
+        Home.Visibility = Visibility.Visible;
+        Title = "DanCoolZip";
+        Caption.Text = "";
+        RefreshHome();
+    }
+
+    void SaveRecent(string? file)
+    {
+        try { recent.Record(file); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not update recent archives. " + ex.Message, "DanCoolZip");
+        }
+    }
+
+    void ClearRecent(object sender, RoutedEventArgs e) { SaveRecent(null); RefreshHome(); }
+
+    async void RecentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: FileInfo file }) await OpenAsync(file.FullName);
+    }
+
+    async void OpenClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "Open archive", Filter = $"Archives|{Extensions}|All files|*.*" };
+        if (dialog.ShowDialog(this) == true) await OpenAsync(dialog.FileName);
+    }
+
+    internal Task OpenAsync(string file) => RunAsync("Opening archive", file, null, (key, progress, token) =>
+    {
+        var result = new Browser(ArchiveEngine.Open(file, key, token));
+        token.ThrowIfCancellationRequested();
+        return () => Display(result, key);
+    });
+
+    void Display(Browser next, string? key, string folder = "")
+    {
+        browser = next;
+        password = key;
+        current = null;
+        history.Clear();
+        Workspace.Visibility = Visibility.Visible;
+        Home.Visibility = Visibility.Collapsed;
+        Caption.Text = next.Root.Name;
+        Caption.ToolTip = next.Archive.FilePath;
+        Title = Caption.Text + " · DanCoolZip";
+        Tree.ItemsSource = new[] { next.Root };
+        AddButton.IsEnabled = next.Editable;
+        Uncompressed.Text = $"{Node.FormatSize(next.Size)} unpacked";
+        Compressed.Text = $"{next.Archive.Format}  ·  {Node.FormatSize(next.Archive.Length)}";
+        Ratio.Value = next.Size == 0 ? 0 : Math.Min(100, next.Archive.Length * 100.0 / next.Size);
+        Ratio.ToolTip = next.Size == 0 ? "Empty" : $"{1.0 - next.Archive.Length / (double)next.Size:P1} space saved";
+        Totals.Text = $"{next.FileCount:N0} {(next.FileCount == 1 ? "file" : "files")}    {next.FolderCount:N0} {(next.FolderCount == 1 ? "folder" : "folders")}";
+        Navigate(next.Folder(folder), false);
+        SaveRecent(next.Archive.FilePath);
+        Files.Focus();
+    }
+
+    void Navigate(Node target, bool remember = true)
+    {
+        if (browser == null || changingFolder) return;
+        changingFolder = true;
+        try
+        {
+            if (remember && current != null && target != current) history.Push(current);
+            current = target;
+            Query.Clear();
+            var trail = new Stack<Node>();
+            for (var n = target; n != null; n = n.Parent) trail.Push(n);
+            Trail.Children.Clear();
+            foreach (var n in trail)
+            {
+                n.Expanded = true;
+                if (n.Parent != null)
+                    Trail.Children.Add(new TextBlock
+                    {
+                        Style = (Style)FindResource("Glyph"),
+                        FontSize = 11,
+                        Foreground = (Brush)FindResource("Muted"),
+                        Text = "\uE76C"
+                    });
+                var button = new Button
+                {
+                    Content = new TextBlock { Text = n.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                    MaxWidth = 225,
+                    ToolTip = n.Name,
+                    Style = (Style)FindResource("Quiet"),
+                    Padding = new Thickness(8, 2, 8, 2),
+                    FontWeight = n == target ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                button.Click += (_, _) => Navigate(n);
+                Trail.Children.Add(button);
+            }
+            target.Selected = true;
+            TrailScroll.ScrollToRightEnd();
+            RefreshRows();
+        }
+        finally { changingFolder = false; }
+    }
+
+    void FolderChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (e.NewValue is Node node && node != current) Navigate(node);
+    }
+
+    void BackClick(object sender, RoutedEventArgs e)
+    {
+        if (Query.Text.Length > 0) Query.Clear();
+        else if (history.TryPop(out var previous)) Navigate(previous, false);
+    }
+
+    void UpClick(object sender, RoutedEventArgs e)
+    {
+        if (Query.Text.Length > 0) Query.Clear();
+        else if (current?.Parent != null) Navigate(current.Parent);
+    }
+
+    void ClearQuery(object sender, RoutedEventArgs e) { Query.Clear(); Files.Focus(); }
+    void QueryChanged(object sender, TextChangedEventArgs e)
+    {
+        QueryHint.Visibility = Visible(Query.Text.Length == 0);
+        ClearButton.Visibility = Visible(Query.Text.Length > 0);
+        if (!changingFolder) RefreshRows();
+    }
+
+    void ResizeColumns(object sender, SizeChangedEventArgs e) => FitColumns();
+
+    void FitColumns()
+    {
+        double width = Files.ActualWidth;
+        bool showPath = !string.IsNullOrWhiteSpace(Query.Text) && width >= 385;
+        PathColumn.Visibility = Visible(showPath);
+        double available = width - (showPath ? 126 : 0);
+        TypeColumn.Visibility = Visible(available >= 540);
+        DateColumn.Visibility = Visible(available >= 445);
+    }
+
+    void RefreshRows()
+    {
+        if (current == null || browser == null) return;
+        var query = Query.Text.Trim();
+        bool searching = query.Length != 0;
+        var rows = searching ? browser.Search(query) : current.Contents;
+        BackButton.IsEnabled = history.Count != 0 || searching;
+        UpButton.IsEnabled = current.Parent != null || searching;
+        FitColumns();
+        Files.UnselectAll();
+        Files.ItemsSource = rows;
+        foreach (var column in Files.Columns) column.SortDirection = null;
+        if (rows.Count > 0) Files.ScrollIntoView(rows[0]);
+        NoRows.Text = rows.Count > 0 ? "" : searching ? "No matching files or folders" : "This folder is empty";
+        RefreshSelection();
+    }
+
+    void SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshSelection();
+
+    void RefreshSelection()
+    {
+        if (browser == null) return;
+        int count = Files.SelectedItems.Count;
+        DeleteButton.IsEnabled = browser.Editable && count > 0;
+        ExtractButton.IsEnabled = browser.Archive.Items.Count > 0;
+        ExtractLabel.Text = count == 0 ? "Extract all" : "Extract selected";
+        SetStatus(count > 0 ? $"{count:N0} selected" : Query.Text.Length > 0
+            ? $"{Files.Items.Count:N0} matches" : $"{Files.Items.Count:N0} {(Files.Items.Count == 1 ? "item" : "items")}");
+        UpdateInspector();
+    }
+
+    void SetStatus(string text, string? path = null)
+    {
+        extracted = path;
+        ShowResult.Visibility = Visible(path != null);
+        Status.Text = text;
+        Status.ToolTip = text;
+    }
+
+    void CheckBlank(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject obj && ItemsControl.ContainerFromElement(Files, obj) == null
+            && obj is DataGrid or ScrollContentPresenter) Files.UnselectAll();
+    }
+
+    void ActivateRow(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject obj && ItemsControl.ContainerFromElement(Files, obj) is DataGridRow)
+            ActivateClick(sender, e);
+    }
+
+    void ActivateClick(object sender, RoutedEventArgs e)
+    {
+        if (Files.SelectedItem is not Node n) return;
+        if (n.IsFolder) Navigate(n);
+        else SetPreview(true);
+    }
+
+    void SelectContextRow(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject obj &&
+            ItemsControl.ContainerFromElement(Files, obj) is DataGridRow row && !row.IsSelected)
+            Files.SelectedItem = row.Item;
+    }
+
+    void ContextOpened(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)sender;
+        foreach (var item in menu.Items.OfType<MenuItem>()) item.IsEnabled = Files.SelectedItems.Count > 0;
+        ContextDelete.IsEnabled = DeleteButton.IsEnabled;
+    }
+
+    void CopyPathClick(object sender, RoutedEventArgs e)
+    {
+        if (Files.SelectedItems.Count == 0) return;
+        try { Clipboard.SetText(string.Join(Environment.NewLine, Files.SelectedItems.Cast<Node>().Select(n => n.Path))); }
+        catch (System.Runtime.InteropServices.COMException) { SetStatus("Clipboard is busy. Try again."); }
+    }
+
+    void RevealClick(object sender, RoutedEventArgs e)
+    {
+        if (extracted == null) return;
+        try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { extracted } }); }
+        catch (Win32Exception ex) { SetStatus(ex.Message); }
+    }
+
+    void Keys(object sender, KeyEventArgs e)
+    {
+        if (job != null)
+        {
+            if (e.Key == Key.Escape) CancelClick(sender, e);
+            return;
+        }
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            switch (key)
+            {
+                case Key.O: OpenClick(sender, e); break;
+                case Key.N: NewClick(sender, e); break;
+                case Key.W: HomeClick(sender, e); break;
+                case Key.F when browser != null: Query.Focus(); Query.SelectAll(); break;
+                case Key.E when browser != null && ExtractButton.IsEnabled: ExtractClick(sender, e); break;
+                case Key.T when browser != null: TestClick(sender, e); break;
+                case Key.C when Files.IsKeyboardFocusWithin: CopyPathClick(sender, e); break;
+                default: return;
+            }
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Left) BackClick(sender, e);
+        else if (key == Key.F1) HelpClick(sender, e);
+        else if (key == Key.Escape && browser != null)
+        {
+            if (Query.Text != "" || Query.IsKeyboardFocused) ClearQuery(sender, e);
+            else if (Inspector.IsVisible) SetPreview(false);
+            else Files.UnselectAll();
+        }
+        else if (browser != null && Keyboard.Modifiers == ModifierKeys.None && !Query.IsKeyboardFocused && !Document.IsKeyboardFocused)
+        {
+            switch (key)
+            {
+                case Key.Back: UpClick(sender, e); break;
+                case Key.Space when Files.IsKeyboardFocusWithin: PreviewClick(sender, e); break;
+                case Key.Enter when Files.IsKeyboardFocusWithin: ActivateClick(sender, e); break;
+                case Key.Delete when DeleteButton.IsEnabled: DeleteClick(sender, e); break;
+                case Key.Insert when AddButton.IsEnabled: AddClick(sender, e); break;
+                case Key.F5: _ = OpenAsync(browser.Archive.FilePath); break;
+                default: return;
+            }
+        }
+        else return;
+        e.Handled = true;
+    }
+
+    static bool IsArchive(string[] paths) => paths.Length == 1 && !Directory.Exists(paths[0]) &&
+        Extensions.Split(';').Any(s => paths[0].EndsWith(s[1..], StringComparison.OrdinalIgnoreCase));
+
+    void DragFiles(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Handled = true;
+        if (job != null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+        {
+            e.Effects = DragDropEffects.None;
+            return;
+        }
+        e.Effects = DragDropEffects.Copy;
+        DropTitle.Text = IsArchive(paths) ? "Open archive" : "Create a new archive";
+        DropCue.Visibility = Visibility.Visible;
+    }
+
+    void EndDrag(object sender, DragEventArgs e) => DropCue.Visibility = Visibility.Collapsed;
+
+    async void DropFiles(object sender, DragEventArgs e)
+    {
+        EndDrag(sender, e);
+        if (job == null && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        {
+            e.Handled = true;
+            await ReceiveAsync(paths);
+        }
+    }
+
+    Task ReceiveAsync(string[] paths) => IsArchive(paths) ? OpenAsync(paths[0]) : NewAsync(paths);
+    void HelpClick(object sender, RoutedEventArgs e) => Dialogs.Shortcuts(this);
+}

@@ -1,0 +1,287 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using DanCoolZip.Core;
+using Microsoft.Win32;
+
+namespace DanCoolZip;
+
+public partial class MainWindow
+{
+    async Task RunAsync(string title, string path, string? key,
+        Func<string?, IProgress<ArchiveProgress>, CancellationToken, Action> perform)
+    {
+        if (job != null) return;
+        preview?.Cancel();
+        using var active = new CancellationTokenSource();
+        job = active;
+        Workspace.IsEnabled = Home.IsEnabled = false;
+        Busy.Visibility = Visibility.Visible;
+        JobTitle.Text = title;
+        JobDetail.Text = Path.GetFileName(path);
+        Meter.IsIndeterminate = true;
+        CancelJob.IsEnabled = true;
+        CancelJob.Focus();
+        var progress = new Progress<ArchiveProgress>(update =>
+        {
+            if (active != job || active.IsCancellationRequested) return;
+            JobDetail.Text = update.Message;
+            Meter.IsIndeterminate = !update.Percent.HasValue;
+            Meter.Value = update.Percent ?? 0;
+        });
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    await reader.WaitAsync(active.Token);
+                    Action finish;
+                    try { finish = await Task.Run(() => perform(key, progress, active.Token)); }
+                    finally { reader.Release(); }
+                    if (browser?.Archive.FilePath == path) password = key;
+                    finish();
+                    break;
+                }
+                catch (PasswordRequiredException)
+                {
+                    active.Token.ThrowIfCancellationRequested();
+                    key = Dialogs.Password(this, path, key != null);
+                    if (key == null) break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { SetStatus("Operation canceled"); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            job = null;
+            Busy.Visibility = Visibility.Collapsed;
+            Workspace.IsEnabled = Home.IsEnabled = true;
+            if (browser != null)
+            {
+                Files.Focus();
+                UpdateInspector();
+            }
+        }
+    }
+
+    void CancelClick(object sender, RoutedEventArgs e)
+    {
+        job?.Cancel();
+        CancelJob.IsEnabled = false;
+        JobDetail.Text = "Canceling after the current operation…";
+    }
+
+    async void NewClick(object sender, RoutedEventArgs e) => await NewAsync([]);
+
+    async Task NewAsync(string[] inputs)
+    {
+        var dialog = new CreateWindow(inputs) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+        var paths = dialog.Inputs.ToArray();
+        var destination = dialog.Destination;
+        var format = dialog.Kind;
+        var level = dialog.Level;
+        await RunAsync("Creating archive", destination, dialog.Password, (key, progress, token) =>
+        {
+            ArchiveEngine.Create(destination, paths, format, level, key, progress, token);
+            var created = new Browser(ArchiveEngine.Open(destination, key));
+            return () =>
+            {
+                Display(created, key);
+                SetStatus("Created " + created.Root.Name, Path.GetDirectoryName(destination));
+            };
+        });
+    }
+
+    async void ExtractClick(object sender, RoutedEventArgs e)
+    {
+        if (browser == null || !ExtractButton.IsEnabled) return;
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose where to create the extracted folder",
+            InitialDirectory = Path.GetDirectoryName(browser.Archive.FilePath)
+        };
+        if (dialog.ShowDialog(this) == true) await ExtractToAsync(dialog.FolderName);
+    }
+
+    internal Task ExtractToAsync(string parent)
+    {
+        var archive = browser!.Archive;
+        var ids = Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
+        return RunAsync("Extracting files", archive.FilePath, password, (key, progress, token) =>
+        {
+            var result = ArchiveEngine.Extract(archive, ids, parent, key, progress, token);
+            return () => SetStatus("Extracted to " + result, result);
+        });
+    }
+
+    async void TestClick(object sender, RoutedEventArgs e) => await TestAsync();
+
+    internal Task TestAsync()
+    {
+        var archive = browser!.Archive;
+        return RunAsync("Testing archive", archive.FilePath, password, (key, progress, token) =>
+        {
+            ArchiveEngine.Test(archive, key, progress, token);
+            return () => SetStatus("Archive test passed. No errors found.");
+        });
+    }
+
+    async void AddClick(object sender, RoutedEventArgs e)
+    {
+        if (browser?.Editable != true) return;
+        var picker = new OpenFileDialog { Title = "Add files to " + current!.Name, Multiselect = true };
+        if (picker.ShowDialog(this) == true) await EditAsync(picker.FileNames, []);
+    }
+
+    async void DeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (browser?.Editable != true || Files.SelectedItems.Count == 0) return;
+        var ids = Browser.GetIds(Files.SelectedItems.Cast<Node>());
+        string question = $"Permanently remove {ids.Count:N0} {(ids.Count == 1 ? "entry" : "entries")} from {browser.Root.Name}?";
+        if (MessageBox.Show(this, question, "Delete from ZIP", MessageBoxButton.YesNo,
+            MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+            await EditAsync([], ids);
+    }
+
+    Task EditAsync(string[] paths, IReadOnlyCollection<int> remove)
+    {
+        var archive = browser!.Archive;
+        string folder = current!.Path;
+        return RunAsync("Updating ZIP", archive.FilePath, null, (_, progress, token) =>
+        {
+            ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
+            var next = new Browser(ArchiveEngine.Open(archive.FilePath));
+            return () =>
+            {
+                Display(next, null, folder);
+                SetStatus(paths.Length == 0 ? "Deleted selection from ZIP" : "Added files to ZIP");
+            };
+        });
+    }
+
+    void PreviewClick(object sender, RoutedEventArgs e) => SetPreview(!Inspector.IsVisible);
+
+    internal void SetPreview(bool enabled)
+    {
+        Inspector.Visibility = Visible(enabled);
+        PreviewButton.Background = enabled ? (Brush)FindResource("Tint") : Brushes.Transparent;
+        PreviewButton.Foreground = (Brush)FindResource(enabled ? "Accent" : "Ink");
+        UpdateInspector();
+    }
+
+    void ResetInspector()
+    {
+        preview?.Cancel();
+        Picture.Source = null;
+        Document.Clear();
+        Document.Visibility = Visibility.Collapsed;
+        PreviewName.Text = "Preview";
+        PreviewName.ToolTip = null;
+        UnlockPreview.Content = "Enter password";
+        PreviewInfo.Text = "";
+        PreviewHint.Text = "Select one file to preview it.";
+        UnlockPreview.Visibility = Visibility.Collapsed;
+    }
+
+    async void UpdateInspector()
+    {
+        ResetInspector();
+        if (Inspector.Visibility != Visibility.Visible || job != null || browser == null ||
+            Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node node) return;
+        PreviewName.Text = node.Name;
+        PreviewName.ToolTip = node.Path;
+        if (node.IsFolder)
+        {
+            PreviewHint.Text = $"{node.Contents.Count:N0} items in this folder";
+            return;
+        }
+        PreviewInfo.Text = $"{node.Type}   ·   {node.SizeLabel}";
+        if (!node.Text && !node.Image || node.Bytes > ArchiveEngine.PreviewLimit)
+        {
+            PreviewHint.Text = node.Bytes > ArchiveEngine.PreviewLimit ? "Preview is limited to 16 MB." : "No preview for this file type.";
+            return;
+        }
+        if (node.Item!.Encrypted && password == null)
+        {
+            PreviewHint.Text = "";
+            UnlockPreview.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var archive = browser.Archive;
+        var key = password;
+        using var request = new CancellationTokenSource();
+        preview = request;
+        PreviewHint.Text = "Loading…";
+        try
+        {
+            await Task.Delay(125, request.Token);
+            await reader.WaitAsync(request.Token);
+            byte[] data;
+            try { data = await Task.Run(() => ArchiveEngine.Preview(archive, node.Item.Id, key, request.Token)); }
+            finally { reader.Release(); }
+            request.Token.ThrowIfCancellationRequested();
+            if (node.Image)
+            {
+                var image = await Task.Run(() => LoadImage(data));
+                request.Token.ThrowIfCancellationRequested();
+                Picture.Source = image;
+            }
+            else
+            {
+                using var text = new StreamReader(new MemoryStream(data));
+                var chars = new char[65536];
+                int count = text.ReadBlock(chars);
+                Document.Text = new string(chars, 0, count);
+                if (text.Peek() >= 0) PreviewInfo.Text += "   ·   First 65,536 characters";
+                Document.ScrollToHome();
+                Document.Visibility = Visibility.Visible;
+            }
+            PreviewHint.Text = "";
+        }
+        catch (OperationCanceledException) { }
+        catch (PasswordRequiredException) when (!request.IsCancellationRequested)
+        {
+            password = null;
+            PreviewHint.Text = "";
+            UnlockPreview.Visibility = Visibility.Visible;
+            UnlockPreview.Content = "Retry password";
+        }
+        catch (Exception ex)
+        {
+            if (!request.IsCancellationRequested) PreviewHint.Text = "Preview unavailable. " + ex.Message;
+        }
+        finally { if (preview == request) preview = null; }
+    }
+
+    void UnlockClick(object sender, RoutedEventArgs e)
+    {
+        password = Dialogs.Password(this, browser!.Archive.FilePath, false);
+        if (password != null) UpdateInspector();
+    }
+
+    static BitmapImage LoadImage(byte[] data)
+    {
+        using var source = new MemoryStream(data);
+        var header = BitmapFrame.Create(source, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        if ((long)header.PixelWidth * header.PixelHeight > 50_000_000)
+            throw new InvalidDataException("Image exceeds 50 megapixels.");
+        source.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.DecodePixelWidth = Math.Min(900, header.PixelWidth);
+        image.StreamSource = source;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+}

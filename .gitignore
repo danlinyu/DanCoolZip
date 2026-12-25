@@ -1,0 +1,10 @@
+BANDIZIP*
+*:Zone.Identifier
+bin/
+obj/
+artifacts/
+.vs/
+*.user
+*.suo
+.local/
+TestResults/

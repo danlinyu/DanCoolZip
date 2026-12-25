@@ -1,0 +1,65 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DrawingImage x:Key="Logo">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#1645AA" Geometry="M2 14 Q2 8 8 8 H23 Q26 8 29 11 L34 16 H56 Q62 16 62 22 V50 Q62 56 56 56 H8 Q2 56 2 50Z"/>
+                <GeometryDrawing Brush="#A2DFFF" Geometry="M7 22 V18 Q7 15 10 15 L50 11 Q54 11 54 16 V23Z"/>
+                <GeometryDrawing Brush="White" Geometry="M10 25 V20 Q10 18 13 18 H54 Q57 18 57 21 V28Z"/>
+                <GeometryDrawing Geometry="M2 25 Q2 21 7 21 H57 Q62 21 62 26 V51 Q62 57 56 57 H8 Q2 57 2 51Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint=".7,1">
+                            <GradientStop Color="#49BEFF" Offset="0"/>
+                            <GradientStop Color="#1B78FF" Offset=".55"/>
+                            <GradientStop Color="#2352D9" Offset="1"/>
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#1645AA" Geometry="M26 21H38V57H26Z"/>
+                <GeometryDrawing Brush="#F2FCFF" Geometry="M26 21H33V24H26Z M31 25H38V28H31Z M26 29H33V32H26Z M31 33H38V36H31Z"/>
+                <GeometryDrawing Brush="#FFB121" Geometry="M27 39 Q27 37 30 37 H34 Q37 37 37 39 L39 49 Q39 52 36 52 H28 Q25 52 25 49Z"/>
+                <GeometryDrawing Brush="#FFE174" Geometry="M28 38H36L37 43H27Z"/>
+                <GeometryDrawing Brush="#984508" Geometry="M29 46 H35 V49 H29Z"/>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+    <DrawingImage x:Key="WelcomeArt">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#F0F6FF" Geometry="M38 94 A88 54 0 1 1 206 102 Q198 126 155 129 L62 123 Q40 120 38 94Z"/>
+                <GeometryDrawing Brush="#DDE9FF" Geometry="M41 125 Q41 119 119 119 Q202 119 202 125 Q202 131 120 131 Q41 131 41 125Z"/>
+                <GeometryDrawing Brush="#8DB8FF" Geometry="M20 61H24V65H28V69H24V73H20V69H16V65H20Z M208 81H211V84H214V87H211V90H208V87H205V84H208Z"/>
+                <GeometryDrawing Brush="#FFC353" Geometry="M186 26 Q188 36 196 37 Q188 38 186 48 Q184 38 176 37 Q184 36 186 26Z M47 100 Q48 105 53 106 Q48 107 47 112 Q46 107 41 106 Q46 105 47 100Z"/>
+                <GeometryDrawing Brush="#C0DCFF" Geometry="M46 36 A4 4 0 1 1 46 36.1 M223 62 A3 3 0 1 1 223 62.1"/>
+                <GeometryDrawing Brush="#1A51C0" Geometry="M58 52 Q58 43 67 43 H94 Q98 43 101 46 L110 54 H172 Q181 54 181 63 V113 Q181 124 171 124 H68 Q58 124 58 113Z"/>
+                <GeometryDrawing Brush="#FFB329" Geometry="M127 27 L161 41 Q166 43 164 48 L146 93 L104 76 L120 31 Q122 25 127 27Z"/>
+                <GeometryDrawing Brush="#FFE5A3" Geometry="M130 36 L157 47 L155 51 L128 40Z M127 44 L147 52 L145 56 L125 48Z"/>
+                <GeometryDrawing Brush="#91D2FD" Geometry="M76 39 Q74 33 80 31 L111 24 L134 41 L144 84 L86 95Z"/>
+                <GeometryDrawing Brush="#DBF2FF" Geometry="M81 38 Q80 34 85 33 L113 26 L130 39 L139 78 L90 82Z"/>
+                <GeometryDrawing Brush="#76C0F7" Geometry="M88 46 L111 41 L112 45 L89 50Z M90 54 L121 47 L122 51 L91 58Z"/>
+                <GeometryDrawing Brush="#B6DAFF" Geometry="M98 17 Q98 10 105 10 H140 L157 27 V83 H98Z"/>
+                <GeometryDrawing Brush="#FFFFFF" Geometry="M100 18 Q100 12 106 12 H139 L155 28 V83 H100Z"/>
+                <GeometryDrawing Brush="#CFE1FF" Geometry="M139 12 L155 28 H144 Q139 28 139 23Z"/>
+                <GeometryDrawing Brush="#75A8FF" Geometry="M109 26 H130 V30 H109Z M109 35 H145 V39 H109Z M109 44 H137 V48 H109Z"/>
+                <GeometryDrawing Brush="#D8ECFF" Geometry="M69 63 Q69 58 74 58 H167 Q172 58 172 63 V72 H69Z"/>
+                <GeometryDrawing Geometry="M53 70 Q52 62 60 62 H179 Q187 62 186 70 L181 115 Q180 125 171 125 H68 Q59 125 58 115Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint=".6,1">
+                            <GradientStop Color="#54C7FF" Offset="0"/>
+                            <GradientStop Color="#2588FF" Offset=".54"/>
+                            <GradientStop Color="#2458D9" Offset="1"/>
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#47FFFFFF" Geometry="M54 68 Q54 62 61 62 H178 Q184 62 185 68 Q182 65 178 65 H61 Q56 65 54 68Z"/>
+                <GeometryDrawing Brush="#2450AF" Geometry="M110 62 H129 V125 H110Z"/>
+                <GeometryDrawing Brush="#ECF6FF" Geometry="M110 62 H121 V66 H110Z M118 68 H129 V72 H118Z M110 74 H121 V78 H110Z M118 80 H129 V84 H118Z M110 86 H121 V90 H110Z"/>
+                <GeometryDrawing Brush="#460D2C83" Geometry="M113 97 Q113 92 119 92 H126 Q132 92 132 97 L136 112 Q137 119 130 119 H115 Q108 119 109 112Z"/>
+                <GeometryDrawing Brush="#FF9E12" Geometry="M110 95 Q110 90 116 90 H123 Q129 90 129 95 L132 110 Q133 116 127 116 H112 Q106 116 107 110Z"/>
+                <GeometryDrawing Brush="#FFD35A" Geometry="M110 95 Q110 90 116 90 H123 Q129 90 129 95 L131 108 Q132 113 127 113 H112 Q107 113 108 108Z"/>
+                <GeometryDrawing Brush="#FFF3A0" Geometry="M114 92 H125 Q127 92 127 95 L128 100 H111 L112 95 Q112 92 114 92Z"/>
+                <GeometryDrawing Brush="#B66107" Geometry="M115 104 H124 Q125 104 125 106 V108 Q125 109 124 109 H115 Q114 109 114 108 V106 Q114 104 115 104Z"/>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+</ResourceDictionary>

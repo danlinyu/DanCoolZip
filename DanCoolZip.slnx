@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DanCoolZip.Core/DanCoolZip.Core.csproj" />
+    <Project Path="src/DanCoolZip/DanCoolZip.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DanCoolZip.Smoke/DanCoolZip.Smoke.csproj" />
+    <Project Path="tests/DanCoolZip.Tests/DanCoolZip.Tests.csproj" />
+  </Folder>
+</Solution>
