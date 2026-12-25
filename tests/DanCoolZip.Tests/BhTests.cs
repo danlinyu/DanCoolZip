@@ -53,6 +53,23 @@ public sealed class BhTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void FuseDecodesOneLiteralTable(int method)
+    {
+        // One LZH block, 9 symbols with a constant literal (A) and no distances.
+        var payload = Convert.FromHexString("00090000041000");
+        var record = Record("a"u8.ToArray())[..41];
+        record[10] = (byte)method;
+        BitConverter.GetBytes(payload.Length).CopyTo(record, 15);
+        BitConverter.GetBytes(System.IO.Hashing.Crc32.HashToUInt32("AAAAAAAAA"u8)).CopyTo(record, 23);
+        string path = Path.Combine(root.FullName, "literal.bh");
+        File.WriteAllBytes(path, [.. record, .. payload]);
+        using var archive = ArchiveEngine.Open(path);
+        Assert.Equal("AAAAAAAAA"u8.ToArray(), ArchiveEngine.Preview(archive, 0));
+    }
+
     [Fact]
     public void InvalidRecordsNeverLeaveConvertedData()
     {

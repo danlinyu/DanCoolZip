@@ -9,6 +9,44 @@ namespace DanCoolZip;
 
 public partial class MainWindow
 {
+    async void ProtectClick(object sender, RoutedEventArgs e)
+    {
+        if (blocked || job != null || browser == null) return;
+        var source = browser.Archive;
+        var save = new SaveFileDialog
+        {
+            Title = "Change password or encrypt a copy",
+            FileName = Path.GetFileNameWithoutExtension(source.FilePath) + " - protected",
+            Filter = "7z with encrypted names (*.7z)|*.7z|ZIP with visible names (*.zip)|*.zip",
+            AddExtension = true,
+            OverwritePrompt = false
+        };
+        if (save.ShowDialog(this) != true) return;
+        bool disk = ArchiveEngine.NeedsCopyWorkspace(source);
+        if (disk && MessageBox.Show(this, "This archive exceeds 256 MiB or has empty folders. Allow temporary unencrypted files in your Windows temp folder? DanCoolZip removes the folder after use. A crash could leave files behind.",
+            "Temporary files", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var next = Dialogs.NewPassword(this, save.FileName.EndsWith(".7z", StringComparison.OrdinalIgnoreCase));
+        if (next == null) return;
+        await ProtectAsync(save.FileName, next.Value.Password, disk, next.Value.Remember);
+    }
+
+    internal Task ProtectAsync(string destination, string newKey, bool disk, bool remember)
+    {
+        if (blocked || browser == null) return Task.CompletedTask;
+        var source = browser.Archive;
+        return RunAsync("Creating protected copy", source.FilePath, password, (key, progress, token) =>
+        {
+            ArchiveEngine.CreateProtectedCopy(source, destination, key, newKey, progress, token, disk);
+            var result = new Browser(ArchiveEngine.Open(destination, newKey));
+            return () =>
+            {
+                Display(result, newKey);
+                SetStatus("Verified protected copy. Original unchanged.", Path.GetDirectoryName(destination));
+                if (remember) PasswordWindow.Choose(this, false, Path.GetFileName(destination), newKey);
+            };
+        });
+    }
+
     async void ConvertClick(object sender, RoutedEventArgs e)
     {
         if (blocked || browser == null || job != null) return;

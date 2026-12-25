@@ -57,17 +57,81 @@ static partial class Program
         Check(locked.Entries[0].Value == key, "Master password unlock");
         var manager = new PasswordWindow(locked, true);
         Show(manager);
+        Click(manager.Reveal);
+        Check(manager.Revealed.Text == key && manager.Revealed.IsVisible && !manager.Secret.IsVisible, "Reveal a single saved password");
+        Click(manager.Reveal);
+        Check(manager.Revealed.Text.Length == 0 && !manager.Revealed.IsVisible && manager.Secret.IsVisible, "Hide removes the displayed password");
+        Click(manager.Reveal);
         Click(manager.Down);
+        Check(manager.Revealed.Text.Length == 0 && !manager.Revealed.IsVisible, "Changing selection hides the revealed value");
         Check(locked.Entries[1].Name == "Fieldwork" && manager.Secret.Password == key, "Reorder saved passwords");
         manager.Label.Text = "Field archive";
         Click(manager.Save);
         Check(locked.Entries[1].Name == "Field archive", "Rename saved password");
         await Capture(manager, "passwords");
         manager.Close();
+        await Recovery(root, locked, key);
         locked.SetMaster(null);
         var reopened = new PasswordVault(path);
         reopened.Unlock(null);
         Check(!reopened.Protected && reopened.Entries[1].Value == key, "Remove optional master password");
+    }
+
+    static async Task Recovery(string root, PasswordVault original, string key)
+    {
+        static bool Refuses<T>(Action action) where T : Exception
+        {
+            try { action(); return false; }
+            catch (T) { return true; }
+        }
+
+        string backup = Path.Combine(root, "recovery.dczkeys");
+        string code = PasswordBackup.Export(backup, original.Entries);
+        var encrypted = File.ReadAllBytes(backup);
+        Check(!Encoding.UTF8.GetString(encrypted).Contains(key) && !Encoding.UTF8.GetString(encrypted).Contains("Field archive"),
+            "Backup hides labels and values");
+        Check(PasswordBackup.Read(backup, code.ToLowerInvariant()).SequenceEqual(original.Entries), "Restore saved entries with backup and code");
+        Check(Refuses<IOException>(() => PasswordBackup.Export(backup, original.Entries)) && File.ReadAllBytes(backup).SequenceEqual(encrypted),
+            "A second backup never overwrites an existing recovery file");
+        string path = Path.Combine(root, "locked.dat");
+        var existing = new PasswordVault(path);
+        existing.Save([new("Other archive", "existing value")]);
+        existing.SetMaster("old master");
+        var bytes = File.ReadAllBytes(path);
+        var locked = new PasswordVault(path);
+        Check(Refuses<InvalidOperationException>(() => locked.SetMaster(null)), "A locked list cannot be cleared by a master change");
+        var badCode = (code[0] == '0' ? "1" : "0") + code[1..];
+        var reviewed = PasswordBackup.Read(backup, code);
+        Check(Refuses<InvalidDataException>(() => locked.Restore(backup, badCode, "new master", reviewed)), "Reject a wrong recovery code");
+        Check(Refuses<IOException>(() => locked.Restore(backup, code, "new master", reviewed.Take(1).ToList())) &&
+            File.ReadAllBytes(path).SequenceEqual(bytes), "Reject a backup that differs from the reviewed list");
+        var damaged = Path.Combine(root, "corrupt.dczkeys");
+        encrypted[^1] ^= 1;
+        File.WriteAllBytes(damaged, encrypted);
+        Check(Refuses<InvalidDataException>(() => locked.Restore(damaged, code, "new master", reviewed)) && File.ReadAllBytes(path).SequenceEqual(bytes),
+            "Damaged backup leaves the existing password list unchanged");
+        var savedView = new PasswordWindow(locked, true, reviewed);
+        Show(savedView);
+        savedView.Names.SelectedIndex = 1;
+        Click(savedView.Reveal);
+        Check(savedView.Revealed.Text == key && !savedView.Save.IsVisible && !savedView.Remove.IsVisible &&
+            !savedView.Secret.IsEnabled && savedView.Label.IsReadOnly, "View one recovered entry without changing the current password list");
+        Click(savedView.Reveal);
+        await Capture(savedView, "recovery");
+        savedView.Close();
+        var stale = new PasswordVault(path);
+        string? previous = locked.Restore(backup, code, "new master", reviewed);
+        Check(previous != null && File.ReadAllBytes(previous).SequenceEqual(bytes), "Recover without the old master and keep its original encrypted list");
+        Check(Refuses<IOException>(() => stale.Restore(backup, code, "another master", reviewed)), "Reject a restore started before another window changed the list");
+        var restored = new PasswordVault(path);
+        Check(Refuses<CryptographicException>(() => restored.Unlock("old master")), "Old master cannot unlock the new list");
+        restored.Unlock("new master");
+        Check(restored.Entries.SequenceEqual(original.Entries), "New master opens all recovered entries after restart");
+        File.WriteAllText(path, "damaged");
+        var broken = new PasswordVault(path, restoring: true);
+        string? retained = broken.Restore(backup, code, "fresh master", reviewed);
+        Check(retained != null && File.ReadAllText(retained) == "damaged" && broken.Entries.SequenceEqual(original.Entries),
+            "A damaged password list can be replaced from a verified backup");
     }
 
     static async Task Gallery(DirectoryInfo temp, string png)

@@ -19,6 +19,7 @@
     <None Include="../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe" Condition="Exists('../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe')" Link="x64/DanCoolZip.Zpaq.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Zpaq/bin/libzpaq.txt" Condition="Exists('../DanCoolZip.Zpaq/bin/libzpaq.txt')" Link="licenses/libzpaq.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Ace/bin/DanCoolZip.Ace.exe" Condition="Exists('../DanCoolZip.Ace/bin/DanCoolZip.Ace.exe')" Link="x64/DanCoolZip.Ace.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Ace/bin/AceFilters/**/*" Link="x64/AceFilters/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Ace/bin/unarc-rs.txt" Condition="Exists('../DanCoolZip.Ace/bin/unarc-rs.txt')" Link="licenses/unarc-rs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe" Condition="Exists('../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe')" Link="x64/DanCoolZip.Egg.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Egg/bin/notices.txt" Condition="Exists('../DanCoolZip.Egg/bin/notices.txt')" Link="licenses/EGG-ALZ-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />

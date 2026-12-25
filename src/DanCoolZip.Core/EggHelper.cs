@@ -8,25 +8,6 @@ public static partial class ArchiveEngine
 {
     private static string EggDecoder => Path.Combine(AppContext.BaseDirectory, "x64", "DanCoolZip.Egg.exe");
 
-    private static MemoryStream UnlockEgg(string path, string password, CancellationToken token)
-    {
-        // Avoid plaintext files on disk while browsing a protected EGG or ALZ.
-        var memory = new MemoryStream();
-        try
-        {
-            using var limited = new LimitedStream(memory, 128 * 1024 * 1024, token);
-            using (var zip = new ZipArchive(limited, ZipArchiveMode.Create, true))
-                ReadEggHelper(path, zip, token, password);
-            return memory;
-        }
-        catch
-        {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(memory.GetBuffer());
-            memory.Dispose();
-            throw;
-        }
-    }
-
     private static void ReadEggHelper(string path, ZipArchive output, CancellationToken token, string? password = null)
     {
         string helper = EggDecoder;

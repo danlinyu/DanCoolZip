@@ -6,13 +6,14 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 ## Get started
 
-Use the .NET 10 SDK on Windows x64. For all readers, build the three optional helpers before building the app. They require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
+Use the .NET 10 SDK on Windows x64. For all readers, build the four optional helpers before building the app. They require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
-The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The ACE build compiles only the three compression modules and rejects unsupported filters. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The helpers and their license files accompany the application.
+The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The helpers and their license files accompany the application.
 
 ```powershell
 python src/DanCoolZip.Zpaq/build.py
 python src/DanCoolZip.Ace/build.py
+python src/DanCoolZip.Ace/build_filters.py
 python src/DanCoolZip.Egg/build.py
 ```
 
@@ -61,18 +62,20 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 
 - **Batch operations** tests, scans or extracts multiple archives. Drag files into the list. Hover over a filename or result for the full path.
 - **Tools → Extract here (smart)** extracts a single top-level file directly. Existing files stay intact. To use smart mode by default, choose **Tools → Settings**.
-- **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Overwrite stops on file and folder type conflicts.
-- **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. Encrypted inputs require manual extraction and a new protected archive.
-- Right-click a ZIP member to rename it, replace it, edit text or save a working copy for an external editor. After saving, confirm replacement in DanCoolZip. The working copy stays in your chosen folder. For a ZIP inside another editable ZIP, choose **Edit nested ZIP**. Close the child window after editing. DanCoolZip tests the edited archive before saving it back.
+- **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Choose **Ask for each conflict** to decide as you go or apply one answer to the remaining conflicts. Overwrite stops on file and folder type conflicts.
+- **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. For an encrypted input, use **Change password or encrypt a copy** after unlocking it.
+- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2 or TXZ to rename it, replace it or edit text. In a ZIP, you can also save a working copy for an external editor. After saving, confirm replacement in DanCoolZip. The working copy stays in your chosen folder. For a ZIP inside another editable ZIP, choose **Edit nested ZIP**. Close the child window after editing. DanCoolZip tests the edited archive before saving it back.
 - Under **Tools → Settings**, enable ZIP backups to keep a dated `.bak` beside the original. Optionally send that backup to the Windows Recycle Bin after a successful edit on a fixed drive. The same window controls the default format, threads, color, history and preferences import or export. Preferences exclude passwords.
-- Use **Tools → Filename encoding** to reopen ZIP, BH or standard ALZ filenames with a different code page. **Tools → Archive information** shows details and available comments.
+- Use **Tools → Filename encoding** to reopen ZIP, BH, ACE or standard ALZ filenames with a different code page. **Tools → Archive information** shows details and available comments.
 - Double-click a nested archive to open a read-only copy. Drag files to Explorer or copy and paste them before closing the window. These operations and compressed TAR browsing can use temporary disk space.
 
 ## Browse, scan and repair
 
-- **BlakHole (.bh)** support is experimental. Open stored and raw Deflate entries. Choose **Tools → Convert archive** to save an ordinary ZIP. Keep the original until you have checked the result.
+- Open **BlakHole (.bh)** archives directly. Stored and Deflate files passed tests on original archives. Enter a known password for protected entries. Other compression methods remain experimental.
+- Keep split ACE, DAA 1.0 and ISZ files together. Open the first file, such as `photos.ace`, `disc.part01.daa` or `disc.isz`.
+- For a numbered ZPAQ backup, choose **Tools → File parts → Open ZPAQ volumes**. Select all volumes from the same backup, starting with 01 or 001. A missing final update can leave a readable but older backup. Verify the latest files after extraction.
 - For split ALZ and EGG sets, keep all the parts together and open the .alz or .vol1.egg file. Enter a known password in the desktop dialog for protected files. The unlocked view uses memory and has a 128 MiB limit including the temporary ZIP directory.
-- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted .7z or .tar rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
+- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2 or TXZ rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
 - **Preview** displays text and images without launching the files. **Gallery** shows JPEG, BMP, GIF, PNG, TIFF, PSD and WebP thumbnails. Click a thumbnail to enlarge it. Use the arrow keys to move between images. Previews are limited to 16 MiB per file, 50 megapixels and 65,536 characters of text.
 - **Test** checks whether the archive can be read without errors.
 - **Scan** sends nonempty file contents in memory to the Windows Antimalware Scan Interface (AMSI). You need a compatible antivirus provider. Large files use 8 MiB chunks. Scan results depend on the provider. A detection stops the scan and disables extraction, previews and editing in the current view.
@@ -80,7 +83,14 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 
 ## Saved passwords and history
 
-Use **Tools → Saved passwords** to add, edit, reorder or remove labeled passwords. Select **Saved** in a creation or unlock dialog to use one. DanCoolZip uses Windows account encryption for the labels and passwords in `%LOCALAPPDATA%\DanCoolZip\passwords.dat`. You can add a master password. Keep a separate backup of your passwords. Losing access to the Windows account or master password can lock you out of this list.
+1. To remember a password, choose **Tools → Save this archive’s password**. DanCoolZip tests the archive first. You can also save a password when creating a protected archive.
+2. To retrieve one, open **Tools → Saved passwords**, select its label and choose **Show for 15 seconds**. Select **Saved** in an unlock dialog to use it without displaying it.
+3. To prepare for a forgotten master password or a new computer, choose **Back up** in Saved passwords. Save the encrypted `.dczkeys` file. DanCoolZip displays its recovery code once. Store the code separately. Anyone with both can read the list. Make a new backup after changing entries.
+4. To recover a password, use **Tools → Recover saved passwords**. Choose the backup and enter its code. View one entry, or choose **Restore list** to replace the whole list and set a new master password. DanCoolZip keeps the previous encrypted list in a separate `.bak` file.
+
+Windows protects the local list in `%LOCALAPPDATA%\DanCoolZip\passwords.dat` for your account. You can add a master password. A backup contains the entries saved when you made it. Changing the master password leaves archive passwords unchanged. If you never saved the password, check your password manager, the sender or an unencrypted backup.
+
+To change an archive password, unlock the original and choose **Tools → Change password or encrypt a copy**. Pick a new file name. Choose 7z to hide file names or ZIP for visible names. DanCoolZip checks the contents of the new encrypted copy and keeps the original. If the source contains empty folders or exceeds 256 MiB uncompressed, DanCoolZip asks before writing temporary unencrypted files. A crash can leave these files behind.
 
 Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`. Choose **Clear list** to forget them. Entered passwords stay out of history.
 
@@ -92,7 +102,7 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 | Archive information | Alt+Enter |
 | Copy files or copy a path | Ctrl+Shift+C or Ctrl+C |
 | Rename or edit text | F2 or F4 |
-| New folder in ZIP | Ctrl+Shift+N |
+| New folder in an editable archive | Ctrl+Shift+N |
 | Open or create | Ctrl+O or Ctrl+N |
 | Find a file or folder | Ctrl+F |
 | Extract selection, or all if nothing is selected | Ctrl+E |
@@ -116,6 +126,7 @@ $app = ".\DanCoolZip.exe"
 & $app --cli test notes.zip | Out-Host
 & $app --cli scan notes.zip | Out-Host
 & $app --cli extract notes.zip . | Out-Host
+& $app --cli extract-zpaq . backup001.zpaq backup002.zpaq | Out-Host
 & $app --cli smart notes.zip . | Out-Host
 & $app --cli convert notes.zip notes.tar.gz | Out-Host
 & $app --cli split notes.7z 26214400 "Field notes" | Out-Host

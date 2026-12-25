@@ -142,6 +142,29 @@ public partial class MainWindow : Window
         else await OpenAsync(dialog.FileName);
     }
 
+    private async void ZpaqVolumesClick(object sender, RoutedEventArgs e)
+    {
+        if (job != null) return;
+        var choose = new OpenFileDialog
+        {
+            Title = "Select every numbered part of one ZPAQ backup, starting at 01 or 001",
+            Filter = "ZPAQ backup volumes|*.zpaq",
+            Multiselect = true
+        };
+        if (choose.ShowDialog(this) == true)
+            await OpenZpaqSetAsync(choose.FileNames.Order(StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    private Task OpenZpaqSetAsync(string[] parts) => RunAsync("Reading ZPAQ volumes", parts[0], null, (_, _, token) =>
+    {
+        var result = new Browser(ArchiveEngine.OpenZpaqParts(parts, token));
+        return () =>
+        {
+            Display(result, null);
+            SetStatus($"Showing the latest files from {parts.Length} selected volumes. Check that you included the last update.");
+        };
+    });
+
     internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null) => RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
     {
         var result = new Browser(ArchiveEngine.Open(file, key, token, codePage));
@@ -179,7 +202,7 @@ public partial class MainWindow : Window
         Ratio.ToolTip = next.Size == 0 ? "Empty" : $"{1.0 - next.Archive.Length / (double)next.Size:P1} space saved";
         Totals.Text = $"{next.FileCount:N0} {(next.FileCount == 1 ? "file" : "files")}    {next.FolderCount:N0} {(next.FolderCount == 1 ? "folder" : "folders")}";
         Navigate(next.Folder(folder), false);
-        SaveRecent(next.Archive.FilePath);
+        if (next.Archive.ZpaqVolumes == null) SaveRecent(next.Archive.FilePath);
         Files.Focus();
     }
 
@@ -340,14 +363,15 @@ public partial class MainWindow : Window
         ContextExtract.IsEnabled = !blocked && Files.SelectedItems.Count > 0;
         ContextCopy.IsEnabled = ContextExtract.IsEnabled;
         ContextComment.IsEnabled = !blocked && one && node?.Item != null;
-        ContextRename.IsEnabled = one && CanChangeZip;
-        ContextFolder.IsEnabled = CanChangeZip;
+        ContextRename.IsEnabled = one && CanChangeArchive;
+        ContextFolder.IsEnabled = CanChangeArchive;
         ContextEditCopy.Header = file && Path.GetExtension(node!.Name).Equals(".zip", StringComparison.OrdinalIgnoreCase)
             ? "Edit nested ZIP…" : "Edit a working copy…";
-        ContextEditCopy.IsEnabled = ContextReplace.IsEnabled = file && CanChangeZip;
+        ContextEditCopy.IsEnabled = file && CanChangeZip;
+        ContextReplace.IsEnabled = file && CanChangeArchive;
         ContextInside.IsEnabled = !blocked && file && ArchiveFormats.IsArchive(node!.Name);
         ContextText.IsEnabled = !blocked && file && node!.Text;
-        ContextText.Header = CanChangeZip ? "Edit text…" : "View text…";
+        ContextText.Header = CanChangeArchive ? "Edit text…" : "View text…";
         ContextDelete.IsEnabled = DeleteButton.IsEnabled;
     }
 
@@ -391,7 +415,7 @@ public partial class MainWindow : Window
         }
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Enter && browser != null) InfoClick(sender, e);
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.C && browser != null) CopyFilesClick(sender, e);
-        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.N && CanChangeZip) NewFolderClick(sender, e);
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.N && CanChangeArchive) NewFolderClick(sender, e);
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.S && browser != null) ScanClick(sender, e);
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Left) BackClick(sender, e);
         else if (key == Key.F1) HelpClick(sender, e);
@@ -410,9 +434,9 @@ public partial class MainWindow : Window
                 case Key.Enter when Files.IsKeyboardFocusWithin: ActivateClick(sender, e); break;
                 case Key.Delete when DeleteButton.IsEnabled: DeleteClick(sender, e); break;
                 case Key.Insert when AddButton.IsEnabled: AddClick(sender, e); break;
-                case Key.F2 when CanChangeZip: RenameClick(sender, e); break;
+                case Key.F2 when CanChangeArchive: RenameClick(sender, e); break;
                 case Key.F4: EditTextClick(sender, e); break;
-                case Key.F5: _ = OpenAsync(browser.Archive.FilePath); break;
+                case Key.F5: _ = browser.Archive.ZpaqVolumes is { } parts ? OpenZpaqSetAsync(parts) : OpenAsync(browser.Archive.FilePath); break;
                 default: return;
             }
         }

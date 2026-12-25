@@ -115,7 +115,8 @@ public partial class CreateWindow : Window
     void ProtectionChanged(object sender, RoutedEventArgs e)
     {
         bool enabled = Protect.IsChecked == true;
-        Credentials.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        Credentials.Visibility = Remember.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        if (!enabled) Remember.IsChecked = false;
         if (enabled) First.Focus();
         SecurityNote.Text = (Kind, enabled) switch
         {

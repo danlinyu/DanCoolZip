@@ -9,7 +9,7 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    private static void ReadZpaq(string path, ZipArchive output, CancellationToken token)
+    private static void ReadZpaq(string path, ZipArchive output, CancellationToken token, bool requireJournal = false)
     {
         var helper = ArchiveFormats.ZpaqHelper;
         if (!File.Exists(helper)) throw new NotSupportedException("This build does not include the ZPAQ reader.");
@@ -36,7 +36,7 @@ public static partial class ArchiveEngine
             using var scratch = new FileStream(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
                 FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose);
             using var reader = new BinaryReader(process.StandardOutput.BaseStream);
-            ReadZpaqSegments(reader, output, scratch, timeout.Token);
+            ReadZpaqSegments(reader, output, scratch, timeout.Token, requireJournal);
             process.WaitForExit();
             if (process.ExitCode != 0) throw new InvalidDataException("The ZPAQ reader failed.");
         }
@@ -52,11 +52,76 @@ public static partial class ArchiveEngine
         finally { Stop(); }
     }
 
+    public static ArchiveIndex OpenZpaqParts(IReadOnlyList<string> paths, CancellationToken token = default)
+    {
+        if (paths.Count < 2) throw new ArgumentException("Select at least two ZPAQ volumes.", nameof(paths));
+        var parts = paths.Select(p => new FileInfo(Path.GetFullPath(p))).ToArray();
+        var first = System.Text.RegularExpressions.Regex.Match(parts[0].FullName, @"^(.*?)([0-9]+)\.zpaq$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!first.Success || first.Groups[2].Value.Length < 2)
+            throw new InvalidDataException("ZPAQ volumes must have matching numbered names starting at 1.");
+        string prefix = first.Groups[1].Value;
+        int width = first.Groups[2].Value.Length;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (!parts[i].FullName.Equals(prefix + (i + 1).ToString("D" + width, CultureInfo.InvariantCulture) + ".zpaq", StringComparison.OrdinalIgnoreCase) || !parts[i].Exists || parts[i].Length == 0)
+                throw new InvalidDataException("Select consecutive ZPAQ volumes in order, beginning with volume 1.");
+            _ = parts[i].LastWriteTimeUtc;
+        }
+        string temporary = Path.Combine(Path.GetTempPath(), "dancoolzip-" + Guid.NewGuid().ToString("N") + ".zip");
+        FileStream? container = null;
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+                ReadZpaqParts(parts.Select(p => p.FullName).ToArray(), zip, token);
+            using var index = Open(temporary, token: token);
+            foreach (var part in parts)
+            {
+                var current = new FileInfo(part.FullName);
+                if (!current.Exists || current.Length != part.Length || current.LastWriteTimeUtc != part.LastWriteTimeUtc)
+                    throw new IOException("The archive changed. Open it again before continuing.");
+            }
+            container = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, FileOptions.DeleteOnClose);
+            var result = new ArchiveIndex(parts[0], "ZPAQ", index.Items.ToList(), parts) { Container = container };
+            container = null;
+            return result;
+        }
+        catch { container?.Dispose(); File.Delete(temporary); throw; }
+    }
+
+    // Volumes have no archive identifier or total count. The caller must obtain an
+    // explicit ordered selection rather than infer membership from filenames.
+    internal static void ReadZpaqParts(IReadOnlyList<string> paths, ZipArchive output, CancellationToken token)
+    {
+        if (paths.Count < 2 || paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Count)
+            throw new ArgumentException("Select at least two distinct ZPAQ volumes in order.", nameof(paths));
+        string temporary = Path.Combine(Path.GetTempPath(), "dancoolzip-zpaq-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var combined = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                foreach (string path in paths)
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var part = File.OpenRead(path);
+                    if (part.Length == 0) throw new InvalidDataException("An empty ZPAQ volume was selected.");
+                    var buffer = new byte[81920];
+                    int count;
+                    while ((count = part.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        combined.Write(buffer, 0, count);
+                    }
+                }
+            ReadZpaq(temporary, output, token, requireJournal: true);
+        }
+        finally { File.Delete(temporary); }
+    }
+
     private sealed record Fragment(long Position, int Length, byte[] Digest);
     private static readonly UTF8Encoding ZpaqNames = new(false, true);
 
     // ZPAQ level 2, section 8. Apply revisions to the index in order. Only emit the latest live files.
-    internal static void ReadZpaqSegments(BinaryReader reader, ZipArchive output, Stream scratch, CancellationToken token)
+    internal static void ReadZpaqSegments(BinaryReader reader, ZipArchive output, Stream scratch, CancellationToken token, bool requireJournal = false)
     {
         var index = new Dictionary<string, uint[]>(StringComparer.Ordinal);
         var fragments = new Dictionary<uint, Fragment>();
@@ -79,6 +144,7 @@ public static partial class ArchiveEngine
                 string name = ZpaqNames.GetString(metadata, 0, nameSize);
                 var comment = metadata.AsSpan(nameSize);
                 bool journal = comment.EndsWith("jDC\u0001"u8);
+                if (requireJournal && !journal) throw new InvalidDataException("ZPAQ volume sets must contain journal records.");
                 journaling ??= journal;
                 if (journaling != journal) throw new InvalidDataException("Mixed ZPAQ segment types.");
                 byte[] data = new byte[size];

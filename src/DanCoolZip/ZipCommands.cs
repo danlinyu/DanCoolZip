@@ -9,6 +9,7 @@ namespace DanCoolZip;
 
 public partial class MainWindow
 {
+    bool CanChangeArchive => !blocked && job == null && browser?.CanAddOrDelete == true;
     bool CanChangeZip => !blocked && job == null && browser?.Editable == true;
 
     string? ZipPrompt(string title, string initial, bool multiline = false, bool readOnly = false)
@@ -79,36 +80,53 @@ public partial class MainWindow
         });
     }
 
+    Task RepackChangeAsync(ArchiveEngine.RepackEdit edit) => EditAsync([], [], edit);
+
+    Task ReplaceEntryAsync(Node node, string file) => CanChangeZip
+        ? ChangeZipAsync("Replace file", (a, t) => ArchiveEngine.ReplaceZipFile(a, node.Path, file, t))
+        : RepackChangeAsync(new(ArchiveEngine.RepackEditKind.ReplaceFile, node.Item!.Id, file));
+
     async void RenameClick(object sender, RoutedEventArgs e)
     {
-        if (!CanChangeZip || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node node) return;
+        if (!CanChangeArchive || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node node) return;
         string? name = ZipPrompt("Rename", node.Name);
         if (name == null || name == node.Name) return;
         if (name.Length == 0 || name.Contains('/') || name.Contains('\\')) { MessageBox.Show(this, "Enter one file or folder name."); return; }
         string target = node.Parent?.Path is { Length: > 0 } parent ? parent + "/" + name : name;
+        if (!CanChangeZip)
+        {
+            if (node.Item != null) await RepackChangeAsync(new(ArchiveEngine.RepackEditKind.Rename, node.Item.Id, name));
+            else MessageBox.Show(this, "This folder has no separate archive entry. Rename its files individually.");
+            return;
+        }
         await ChangeZipAsync("Rename", (a, t) => ArchiveEngine.RenameZip(a, node.Path, target, t));
     }
 
     async void NewFolderClick(object sender, RoutedEventArgs e)
     {
-        if (!CanChangeZip || current == null) return;
+        if (!CanChangeArchive || current == null) return;
         string? name = ZipPrompt("New folder", "New folder");
         if (name == null) return;
         if (name.Length == 0 || name.Contains('/') || name.Contains('\\')) { MessageBox.Show(this, "Enter one folder name."); return; }
         string path = current.Path == "" ? name : current.Path + "/" + name;
+        if (!CanChangeZip)
+        {
+            await RepackChangeAsync(new(ArchiveEngine.RepackEditKind.CreateFolder, 0, path));
+            return;
+        }
         await ChangeZipAsync("Create folder", (a, t) => ArchiveEngine.CreateZipFolder(a, path, t));
     }
 
     async void ReplaceClick(object sender, RoutedEventArgs e)
     {
-        if (!CanChangeZip || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false } node) return;
+        if (!CanChangeArchive || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false } node) return;
         var picker = new OpenFileDialog { Title = "Replace " + node.Name };
-        if (picker.ShowDialog(this) == true) await ChangeZipAsync("Replace file", (a, t) => ArchiveEngine.ReplaceZipFile(a, node.Path, picker.FileName, t));
+        if (picker.ShowDialog(this) == true) await ReplaceEntryAsync(node, picker.FileName);
     }
 
     async void AddFolderClick(object sender, RoutedEventArgs e)
     {
-        if (!CanChangeZip || current == null) return;
+        if (!CanChangeArchive || current == null) return;
         var picker = new OpenFolderDialog { Title = "Add folder" };
         if (picker.ShowDialog(this) == true) await EditAsync([picker.FolderName], []);
     }
@@ -129,7 +147,7 @@ public partial class MainWindow
     {
         if (blocked || job != null || browser == null || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false, Item: not null } node) return;
         if (node.Item.Size > 4 * 1024 * 1024) { MessageBox.Show(this, "Text files must be 4 MiB or smaller."); return; }
-        var archive = browser.Archive; bool editable = CanChangeZip;
+        var archive = browser.Archive; bool editable = CanChangeArchive;
         (string Text, bool Bom, string Ending)? loaded = null;
         await RunAsync("Open text", archive.FilePath, password, (key, _, token) =>
         {
@@ -145,17 +163,17 @@ public partial class MainWindow
         });
         if (loaded is not { } value) return;
         string? result = ZipPrompt("Text: " + node.Name, value.Text, true, !editable);
-        if (!editable || result == null || result == value.Text || !CanChangeZip || browser?.Archive != archive) return;
+        if (!editable || result == null || result == value.Text || !CanChangeArchive || browser?.Archive != archive) return;
         string normalized = result.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", value.Ending);
         byte[] content = new UTF8Encoding(value.Bom, true).GetPreamble().Concat(new UTF8Encoding(false, true).GetBytes(normalized)).ToArray();
         if (content.Length > 4 * 1024 * 1024) { MessageBox.Show(this, "Text files must be 4 MiB or smaller."); return; }
-        await SaveTextAsync(archive, node.Path, content);
+        await SaveTextAsync(archive, node, content);
     }
 
-    async Task SaveTextAsync(ArchiveIndex archive, string path, byte[] content)
+    async Task SaveTextAsync(ArchiveIndex archive, Node node, byte[] content)
     {
         string temp = Path.GetTempFileName();
-        try { await File.WriteAllBytesAsync(temp, content); if (browser?.Archive == archive) await ChangeZipAsync("Save text", (a, t) => ArchiveEngine.ReplaceZipFile(a, path, temp, t)); }
+        try { await File.WriteAllBytesAsync(temp, content); if (browser?.Archive == archive && CanChangeArchive) await ReplaceEntryAsync(node, temp); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(this, ex.Message, "Save text"); }
         finally { File.Delete(temp); }
     }

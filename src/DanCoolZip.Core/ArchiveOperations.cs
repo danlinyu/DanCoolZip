@@ -82,9 +82,9 @@ public static partial class ArchiveEngine
         FileStream? container = null;
         MemoryStream? unlocked = null;
         try { container = PrepareContainer(file, codec, token, codePage); }
-        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz")
+        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh")
         {
-            unlocked = UnlockEgg(file.FullName, password, token);
+            unlocked = UnlockLegacy(file.FullName, password, token, codePage);
         }
         try
         {
@@ -134,7 +134,7 @@ public static partial class ArchiveEngine
             {
                 Container = container,
                 ProtectedContainer = unlocked,
-                CodePage = format is "BH" or "ALZ" ? codePage : encoding?.CodePage,
+                CodePage = format is "BH" or "ALZ" or "ACE" ? codePage : encoding?.CodePage,
                 Comment = encoding?.ArchiveComment ?? reader.ArchiveProperties.FirstOrDefault(p =>
                     string.Equals(p.Name, "Comment", StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? ""
             };
@@ -214,12 +214,20 @@ public static partial class ArchiveEngine
             return;
         }
         reader.Extracting += (_, e) => progress?.Report(new("Checking files", e.PercentDone));
-        CheckHeader(reader);
-        if (!reader.Check())
+        try
         {
-            if (archive.Items.Any(x => x.Encrypted))
-                throw new PasswordRequiredException("Check the password. The archive could also be damaged.");
-            throw new InvalidDataException("Archive integrity check failed.");
+            CheckHeader(reader);
+            if (!reader.Check())
+            {
+                if (archive.Items.Any(x => x.Encrypted))
+                    throw new PasswordRequiredException("Check the password. The archive could also be damaged.");
+                throw new InvalidDataException("Archive integrity check failed.");
+            }
+        }
+        catch (SharpSevenZipException ex) when (archive.Items.Any(x => x.Encrypted) &&
+            ex.Message.Contains("password", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new PasswordRequiredException("Check the archive password.", ex);
         }
         token.ThrowIfCancellationRequested();
         progress?.Report(new("Test complete", 100));

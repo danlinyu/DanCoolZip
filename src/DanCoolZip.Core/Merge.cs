@@ -2,11 +2,15 @@ namespace DanCoolZip.Core;
 
 public enum ConflictMode { KeepBoth, Skip, Overwrite }
 
+public enum ConflictChoice { KeepBoth, Skip, Overwrite, Cancel }
+public record ConflictItem(string SourcePath, string DestinationPath, bool SourceIsDirectory, bool DestinationIsDirectory, long? SourceSize, long? DestinationSize, DateTime SourceModifiedUtc, DateTime DestinationModifiedUtc);
+public record ConflictDecision(ConflictChoice Choice, bool ApplyToRest = false);
+
 public static partial class ArchiveEngine
 {
     public static string Merge(ArchiveIndex archive, IReadOnlyCollection<int>? ids, string destination,
         ConflictMode mode, string? password = null, IProgress<ArchiveProgress>? progress = null,
-        CancellationToken token = default)
+        CancellationToken token = default, Func<ConflictItem, ConflictDecision>? conflict = null)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         destination = Path.GetFullPath(destination);
@@ -18,6 +22,7 @@ public static partial class ArchiveEngine
         Directory.CreateDirectory(backups);
         var undo = new List<Action>();
         bool preserve = false;
+        ConflictChoice? remaining = null;
         try
         {
             string staged = Extract(archive, ids, work, password, progress, token, preserveTree: true);
@@ -33,8 +38,27 @@ public static partial class ArchiveEngine
                     {
                         CheckMergePath(output);
                         if (isDir && Directory.Exists(output)) { MergeDirectory(entry, output); continue; }
-                        if (mode == ConflictMode.Skip) continue;
-                        if (mode == ConflictMode.KeepBoth)
+                        ConflictChoice choice = (ConflictChoice)mode;
+                        if (conflict != null)
+                        {
+                            var before = Describe(entry, output);
+                            if (remaining.HasValue) choice = remaining.Value;
+                            else
+                            {
+                                var decision = conflict(before) ?? throw new InvalidOperationException("Conflict callback returned no decision.");
+                                if (!Enum.IsDefined(decision.Choice)) throw new InvalidOperationException("Invalid conflict choice.");
+                                choice = decision.Choice;
+                                if (decision.ApplyToRest && choice != ConflictChoice.Cancel) remaining = choice;
+                            }
+                            token.ThrowIfCancellationRequested();
+                            CheckMergePath(target);
+                            CheckMergePath(output);
+                            if (!Path.Exists(output) || Describe(entry, output) != before)
+                                throw new IOException($"Conflict changed while awaiting a decision: {output}");
+                        }
+                        if (choice == ConflictChoice.Cancel) throw new OperationCanceledException("Merge canceled.", token);
+                        if (choice == ConflictChoice.Skip) continue;
+                        if (choice == ConflictChoice.KeepBoth)
                         {
                             string stem = isDir ? Path.GetFileName(entry) : Path.GetFileNameWithoutExtension(entry);
                             string ext = isDir ? "" : Path.GetExtension(entry);
@@ -94,6 +118,15 @@ public static partial class ArchiveEngine
         {
             if (!preserve && Directory.Exists(work)) Directory.Delete(work, true);
         }
+    }
+
+    private static ConflictItem Describe(string source, string destination)
+    {
+        bool sourceDir = Directory.Exists(source), destinationDir = Directory.Exists(destination);
+        return new(source, destination, sourceDir, destinationDir,
+            sourceDir ? null : new FileInfo(source).Length,
+            destinationDir ? null : new FileInfo(destination).Length,
+            File.GetLastWriteTimeUtc(source), File.GetLastWriteTimeUtc(destination));
     }
 
     private static void CheckMergePath(string path)

@@ -23,7 +23,7 @@ public static class ArchiveFormats
         .. (File.Exists(ZpaqHelper) ? new[] { ".zpaq" } : Array.Empty<string>()), ".pea", ".bh", ".daa", ".isz", ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
     ];
     // These can also be programs, installer packages or unrelated data. Do not register them as defaults.
-    public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm"];
+    public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm", ".c00", ".i01"];
     public static readonly string Filter = string.Join(';', Extensions.Concat(OpenOnly).Select(ext => "*" + ext));
 
     public static bool IsArchive(string file) => Extensions.Concat(OpenOnly).Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase);
@@ -143,7 +143,7 @@ public static partial class ArchiveEngine
         {
             if (packedDisc) ExpandDisc(file.FullName, path, extension == ".daa", token);
             else if (disc) ConvertDiscImage(file.FullName, path, token);
-            else if (extension == ".ace") ConvertAce(file.FullName, path, token);
+            else if (extension == ".ace") ConvertAce(file.FullName, path, token, codePage);
             else if (uncommon) ConvertUncommon(file.FullName, path, token);
             else if (legacy) ConvertLegacy(file.FullName, path, token, codePage);
             else
@@ -157,10 +157,28 @@ public static partial class ArchiveEngine
         catch { if (File.Exists(path)) File.Delete(path); throw; }
     }
 
+    private static InArchiveFormat DiscFileSystem(Stream stream)
+    {
+        // Hybrid discs can expose only short DOS aliases in their ISO directory.
+        Span<byte> identifier = stackalloc byte[5];
+        for (int sector = 16; sector < 32 && stream.Length >= sector * 2048 + 6; sector++)
+        {
+            stream.Position = sector * 2048 + 1;
+            stream.ReadExactly(identifier);
+            if (identifier.SequenceEqual("NSR02"u8) || identifier.SequenceEqual("NSR03"u8))
+            {
+                stream.Position = 0;
+                return InArchiveFormat.Udf;
+            }
+        }
+        stream.Position = 0;
+        return InArchiveFormat.Iso;
+    }
+
     private static SharpSevenZipExtractor ContainerReader(FileStream container)
     {
         var stream = new FileStream(container.Name, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        try { return new(stream, false, Path.GetExtension(container.Name) switch { ".iso" => InArchiveFormat.Iso, ".tar" => InArchiveFormat.Tar, _ => InArchiveFormat.Zip }); }
+        try { return new(stream, false, Path.GetExtension(container.Name) switch { ".iso" => DiscFileSystem(stream), ".tar" => InArchiveFormat.Tar, _ => InArchiveFormat.Zip }); }
         catch { stream.Dispose(); throw; }
     }
 }

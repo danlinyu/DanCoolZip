@@ -100,6 +100,7 @@
                         <PasswordBox Grid.Column="1" x:Name="Second" Margin="5,0,0,0" ToolTip="Repeat password" AutomationProperties.Name="Repeat password"/>
                         <Button Grid.Column="2" Content="Saved…" Click="SavedClick" Margin="9,0,0,0"/>
                     </Grid>
+                    <CheckBox x:Name="Remember" Content="Offer to save this password after creation" Margin="0,6,0,0" Visibility="Collapsed"/>
                     <TextBlock x:Name="SecurityNote" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 </StackPanel>
             </Grid>

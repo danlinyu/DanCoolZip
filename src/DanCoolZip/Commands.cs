@@ -108,6 +108,7 @@ public partial class MainWindow
             {
                 Display(created, key);
                 SetStatus("Created " + created.Root.Name, Path.GetDirectoryName(destination));
+                if (key != null && dialog.Remember.IsChecked == true) PasswordWindow.Choose(this, false, Path.GetFileName(destination), key);
             };
         });
     }
@@ -164,7 +165,7 @@ public partial class MainWindow
             await EditAsync([], ids);
     }
 
-    Task EditAsync(string[] paths, IReadOnlyCollection<int> remove)
+    Task EditAsync(string[] paths, IReadOnlyCollection<int> remove, ArchiveEngine.RepackEdit? edit = null)
     {
         var archive = browser!.Archive;
         string folder = current!.Path;
@@ -175,7 +176,8 @@ public partial class MainWindow
             return Task.CompletedTask;
         return RunAsync("Updating archive", archive.FilePath, null, (_, progress, token) =>
         {
-            if (repack) ArchiveEngine.Repack(archive, paths, remove, folder, token);
+            if (edit != null) ArchiveEngine.RepackWithEdit(archive, edit, token);
+            else if (repack) ArchiveEngine.Repack(archive, paths, remove, folder, token);
             else ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
             var next = new Browser(ArchiveEngine.Open(archive.FilePath, codePage: archive.CodePage));
             return () =>

@@ -9,8 +9,36 @@ public static partial class ArchiveEngine
 {
     internal static string AceDecoder => Path.Combine(AppContext.BaseDirectory, "x64", "DanCoolZip.Ace.exe");
 
-    internal static void ConvertAce(string source, string destination, CancellationToken token)
+    internal static void ConvertAce(string source, string destination, CancellationToken token, int? codePage = null)
     {
+        try { ConvertBasicAce(source, destination, token, codePage); }
+        catch (AceFilterRequiredException) when (File.Exists(ExtendedAce))
+        {
+            ConvertExtendedAce(source, destination, codePage, token);
+        }
+    }
+
+    private sealed class AceFilterRequiredException() : NotSupportedException("This archive requires the extended ACE reader.");
+
+    private static void ConvertBasicAce(string source, string destination, CancellationToken token, int? codePage)
+    {
+        using (var probe = File.OpenRead(source))
+        using (var r = new BinaryReader(probe))
+        {
+            if (probe.Length >= 7)
+            {
+                r.ReadUInt16();
+                int n = r.ReadUInt16();
+                byte[] h = r.ReadBytes(n);
+                if (h.Length >= 26 && h[0] == 0 && h.AsSpan(3, 7).SequenceEqual("**ACE**"u8) &&
+                    (h[2] & 0x80) != 0 && File.Exists(ExtendedAce)) throw new AceFilterRequiredException();
+                if (h.Length >= 14 && h[0] == 0 && (BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(1)) & 0x800) != 0)
+                {
+                    ConvertSplitAce(source, destination, token, codePage);
+                    return;
+                }
+            }
+        }
         bool created = false;
         try
         {
@@ -53,8 +81,7 @@ public static partial class ArchiveEngine
                 int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(29));
                 if (nameLength == 0 || nameLength > length - 31) throw new InvalidDataException("Invalid ACE filename.");
                 var rawName = h.AsSpan(31, nameLength);
-                foreach (byte b in rawName) if (b < 32 || b > 126) throw new NotSupportedException("Only ASCII ACE names are supported.");
-                string name = Encoding.ASCII.GetString(rawName).Replace('\\', '/');
+                string name = DecodeAceName(rawName, codePage).Replace('\\', '/');
                 bool directory = (attr & 0x10) != 0;
                 name = directory ? name.TrimEnd('/') : name;
                 if (SafeName(name) != name || !names.Add(name)) throw new InvalidDataException("Unsafe or duplicate ACE name.");
@@ -91,11 +118,135 @@ public static partial class ArchiveEngine
         }
     }
 
+    private static string DecodeAceName(ReadOnlySpan<byte> name, int? codePage)
+    {
+        foreach (byte b in name)
+            if (b < 32 || b == 127) throw new InvalidDataException("Invalid ACE filename.");
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(codePage ?? 437, EncoderFallback.ExceptionFallback,
+            DecoderFallback.ExceptionFallback).GetString(name);
+    }
+
+    private static void ConvertSplitAce(string source, string destination, CancellationToken token, int? codePage)
+    {
+        if (!Path.GetExtension(source).Equals(".ace", StringComparison.OrdinalIgnoreCase))
+            throw new NotSupportedException("Open the first .ace volume.");
+        bool created = false;
+        FileStream? input = null;
+        BinaryReader? reader = null;
+        try
+        {
+            using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
+            created = true;
+            using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool solid = false, previousData = false;
+            int volume = -1;
+            string VolumePath(int index) => index == 0 ? source : Path.ChangeExtension(source, $"c{index - 1:D2}");
+            byte[] ReadHeader()
+            {
+                ushort checksum = reader!.ReadUInt16();
+                int length = reader.ReadUInt16();
+                byte[] h = reader.ReadBytes(length);
+                if (h.Length != length || length < 3 || (ushort)AceCrc(0xffffffff, h) != checksum)
+                    throw new InvalidDataException("Invalid ACE volume header.");
+                return h;
+            }
+            void NextVolume()
+            {
+                reader?.Dispose();
+                input?.Dispose();
+                volume++;
+                if (volume > 99) throw new NotSupportedException("Too many ACE volumes.");
+                input = File.OpenRead(VolumePath(volume));
+                reader = new BinaryReader(input);
+                byte[] main = ReadHeader();
+                if (main.Length < 26 || main[0] != 0 || !main.AsSpan(3, 7).SequenceEqual("**ACE**"u8) ||
+                    (BinaryPrimitives.ReadUInt16LittleEndian(main.AsSpan(1)) & 0x801) != 0x800 || main[13] != volume)
+                    throw new InvalidDataException("Invalid ACE volume sequence.");
+                bool thisSolid = (BinaryPrimitives.ReadUInt16LittleEndian(main.AsSpan(1)) & 0x8000) != 0;
+                if (volume == 0) solid = thisSolid;
+                else if (solid != thisSolid) throw new InvalidDataException("Inconsistent ACE volume flags.");
+            }
+            NextVolume();
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (input!.Position == input.Length)
+                {
+                    if (volume >= 99 || !File.Exists(VolumePath(volume + 1))) break;
+                    NextVolume();
+                    continue;
+                }
+                byte[] firstName = [];
+                uint size = 0, expectedCrc = 0;
+                byte method = 0, bits = 0;
+                bool directory = false, continuation = false;
+                using var packedData = new MemoryStream();
+                while (true)
+                {
+                    byte[] h = ReadHeader();
+                    if (h.Length < 31 || h[0] != 1) throw new NotSupportedException("Unsupported ACE header type.");
+                    ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(1));
+                    if ((flags & 0x4084) != 0) throw new NotSupportedException("Encrypted or 64-bit ACE entries are not supported.");
+                    if ((flags & 1) == 0 || ((flags & 0x1000) != 0) != continuation)
+                        throw new InvalidDataException("Invalid ACE continuation.");
+                    uint packed = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(3));
+                    uint entrySize = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(7));
+                    bool isDirectory = (BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(15)) & 0x10) != 0;
+                    int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(29));
+                    if (nameLength == 0 || nameLength > h.Length - 31) throw new InvalidDataException("Invalid ACE filename.");
+                    byte[] name = h.AsSpan(31, nameLength).ToArray();
+                    if (!continuation)
+                    {
+                        firstName = name; size = entrySize; method = h[23]; bits = (byte)(h[25] & 15); directory = isDirectory;
+                        if (method > 2 || method != 0 && solid && previousData)
+                            throw new NotSupportedException("Unsupported ACE method or solid history.");
+                    }
+                    else if (!name.AsSpan().SequenceEqual(firstName) || entrySize != size || h[23] != method ||
+                             (h[25] & 15) != bits || isDirectory != directory)
+                        throw new InvalidDataException("Inconsistent ACE continuation.");
+                    if (packedData.Length + packed > 256 * 1024 * 1024 || size > 256 * 1024 * 1024)
+                        throw new NotSupportedException("ACE members are limited to 256 MiB.");
+                    if (packed > input!.Length - input.Position) throw new InvalidDataException("Invalid ACE entry size.");
+                    using (var segment = new LegacyBoundedStream(input, packed)) segment.CopyTo(packedData);
+                    expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(19));
+                    if ((flags & 0x2000) == 0) break;
+                    if (input.Position != input.Length) throw new InvalidDataException("Invalid ACE volume boundary.");
+                    NextVolume();
+                    continuation = true;
+                }
+                string nameString = DecodeAceName(firstName, codePage).Replace('\\', '/');
+                if (directory) nameString = nameString.TrimEnd('/');
+                if (SafeName(nameString) != nameString || !names.Add(nameString))
+                    throw new InvalidDataException("Unsafe or duplicate ACE name.");
+                if (!directory) files.Add(nameString);
+                if (directory && (method != 0 || size != 0) || method == 0 && packedData.Length != size)
+                    throw new InvalidDataException("Invalid ACE entry size.");
+                previousData |= size > 0;
+                using var target = zip.CreateEntry(directory ? nameString + "/" : nameString).Open();
+                packedData.Position = 0;
+                if (method != 0) ReadAceMember(packedData, target, (uint)packedData.Length, size, bits, expectedCrc, token);
+                else
+                {
+                    byte[] data = packedData.ToArray();
+                    if (AceCrc(0xffffffff, data) != expectedCrc) throw new InvalidDataException("ACE data checksum mismatch.");
+                    target.Write(data);
+                }
+            }
+            RejectFileParents(names, files);
+        }
+        catch { if (created) File.Delete(destination); throw; }
+        finally { reader?.Dispose(); input?.Dispose(); }
+    }
+
     private static void ReadAceMember(Stream input, Stream target, uint packed, uint size, int bits,
         uint expectedCrc, CancellationToken token)
     {
         if (packed > 256 * 1024 * 1024 || size > 256 * 1024 * 1024)
             throw new NotSupportedException("Compressed ACE entries are limited to 256 MiB.");
+        if (!File.Exists(AceDecoder)) throw new NotSupportedException("This build does not include the ACE decoder.");
         using var process = Process.Start(new ProcessStartInfo(AceDecoder)
         {
             UseShellExecute = false,
@@ -129,8 +280,11 @@ public static partial class ArchiveEngine
             token.ThrowIfCancellationRequested();
             if (timeout.IsCancellationRequested) throw new TimeoutException("ACE decoding took over five minutes.");
             if (process.ExitCode != 0 || bounded.Length != size || ~crc.GetCurrentHashAsUInt32() != expectedCrc)
-                throw new InvalidDataException(error.GetAwaiter().GetResult().Contains("unsupported filter", StringComparison.Ordinal)
-                    ? "Unsupported ACE filter." : "Corrupt or unsupported ACE entry.");
+            {
+                if (error.GetAwaiter().GetResult().Contains("unsupported filter", StringComparison.Ordinal))
+                    throw new AceFilterRequiredException();
+                throw new InvalidDataException("Corrupt or unsupported ACE entry.");
+            }
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         finally { Stop(); }

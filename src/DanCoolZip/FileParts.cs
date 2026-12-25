@@ -78,24 +78,24 @@ public partial class MainWindow
     async void MergeClick(object sender, RoutedEventArgs e)
     {
         if (blocked || browser == null || !ExtractButton.IsEnabled || sender is not MenuItem { Tag: string value } ||
-            !Enum.TryParse<ConflictMode>(value, out var mode)) return;
+            !Enum.TryParse<ConflictMode>(value == "Ask" ? "KeepBoth" : value, out var mode)) return;
         var choose = new OpenFolderDialog { Title = "Extract into this folder and merge matching folders" };
         if (choose.ShowDialog(this) != true) return;
         string destination = choose.FolderName;
         if (mode == ConflictMode.Overwrite && MessageBox.Show(this,
             $"Replace matching files in this folder and its subfolders?\n\n{destination}",
             "Overwrite files", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        await MergeToAsync(destination, mode);
+        await MergeToAsync(destination, mode, value == "Ask");
     }
 
-    internal Task MergeToAsync(string destination, ConflictMode mode)
+    internal Task MergeToAsync(string destination, ConflictMode mode, bool ask = false)
     {
         if (blocked || browser == null) return Task.CompletedTask;
         var archive = browser.Archive;
         var ids = Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
         return RunAsync("Merging files", archive.FilePath, password, (key, progress, token) =>
         {
-            ArchiveEngine.Merge(archive, ids, destination, mode, key, progress, token);
+            ArchiveEngine.Merge(archive, ids, destination, mode, key, progress, token, ask ? item => ConflictWindow.Show(this, item) : null);
             return () => SetStatus("Merged into " + destination, destination);
         });
     }

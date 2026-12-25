@@ -11,6 +11,59 @@ public static partial class ArchiveEngine
     private static FileInfo[] DiscoverParts(string path)
     {
         path = Path.GetFullPath(path);
+        if (Regex.IsMatch(path, @"\.c[0-9]{2}$", RegexOptions.IgnoreCase) && File.Exists(Path.ChangeExtension(path, ".ace")))
+            path = Path.ChangeExtension(path, ".ace");
+        if (path.EndsWith(".ace", StringComparison.OrdinalIgnoreCase))
+        {
+            using var input = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[7];
+            input.ReadExactly(header);
+            if (header[4] == 0 && (header[6] & 8) != 0)
+            {
+                var set = new List<FileInfo> { new(path) };
+                for (int i = 0; i < 99; i++)
+                {
+                    var part = new FileInfo(Path.ChangeExtension(path, $"c{i:00}"));
+                    if (!part.Exists) break;
+                    set.Add(part);
+                }
+                if (set.Count == 1) throw new InvalidDataException("Missing the first .c00 part of this ACE archive.");
+                return set.ToArray();
+            }
+        }
+        if (Regex.IsMatch(path, @"\.i[0-9]{2}$", RegexOptions.IgnoreCase) && File.Exists(Path.ChangeExtension(path, ".isz")))
+            path = Path.ChangeExtension(path, ".isz");
+        if (path.EndsWith(".isz", StringComparison.OrdinalIgnoreCase))
+        {
+            using var input = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[48];
+            input.ReadExactly(header);
+            if (System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header[39..]) > 0)
+            {
+                var set = new List<FileInfo> { new(path) };
+                for (int i = 1; i <= 99; i++)
+                {
+                    var part = new FileInfo(Path.ChangeExtension(path, $"i{i:00}"));
+                    if (!part.Exists) break;
+                    set.Add(part);
+                }
+                return set.ToArray();
+            }
+        }
+        var daa = Regex.Match(path, @"^(.*\.part)([0-9]{2})\.daa$", RegexOptions.IgnoreCase);
+        if (daa.Success && File.Exists(daa.Groups[1].Value + "01.daa"))
+        {
+            var set = new List<FileInfo>();
+            for (int i = 1; i <= 99; i++)
+            {
+                var part = new FileInfo(daa.Groups[1].Value + $"{i:00}.daa");
+                if (!part.Exists) break;
+                set.Add(part);
+            }
+            if (set.All(p => !p.FullName.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("DAA volumes are missing.");
+            return set.ToArray();
+        }
         if (Regex.IsMatch(path, @"\.z0*1$", RegexOptions.IgnoreCase) && File.Exists(Path.ChangeExtension(path, ".zip")))
             path = Path.ChangeExtension(path, ".zip");
         if (path.EndsWith(".alz", StringComparison.OrdinalIgnoreCase))

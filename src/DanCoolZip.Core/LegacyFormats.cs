@@ -5,6 +5,32 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
+    private static MemoryStream UnlockLegacy(string path, string password, CancellationToken token, int? codePage)
+    {
+        // Avoid plaintext files on disk while browsing a protected legacy archive.
+        var memory = new MemoryStream();
+        try
+        {
+            using var limited = new LimitedStream(memory, 128 * 1024 * 1024, token);
+            using (var zip = new ZipArchive(limited, ZipArchiveMode.Create, true))
+            {
+                if (Path.GetExtension(path).Equals(".bh", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var input = File.OpenRead(path);
+                    ReadBh(input, zip, token, codePage, password);
+                }
+                else ReadEggHelper(path, zip, token, password);
+            }
+            return memory;
+        }
+        catch
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(memory.GetBuffer());
+            memory.Dispose();
+            throw;
+        }
+    }
+
     internal static void ConvertLegacy(string source, string destination, CancellationToken token, int? codePage = null)
     {
         string extension = Path.GetExtension(source).ToLowerInvariant();

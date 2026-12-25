@@ -18,6 +18,12 @@ internal static class CommandLine
         if (GetStdHandle(-11) is 0 or -1) AttachConsole(uint.MaxValue);
         try
         {
+            if (args is ["extract-zpaq", var parent, .. var volumes] && volumes.Length >= 2)
+            {
+                using var journal = ArchiveEngine.OpenZpaqParts(volumes);
+                Console.WriteLine(ArchiveEngine.Extract(journal, null, parent, preserveTree: true));
+                return 0;
+            }
             if (args is ["create", var target, .. var sources] && sources.Length > 0)
             {
                 ArchiveEngine.Create(target, sources, OutputFormat(target), PackingLevel.Normal);
@@ -88,6 +94,7 @@ internal static class CommandLine
             }
             Console.Error.WriteLine("""
                 DanCoolZip --cli list|test|scan ARCHIVE
+                DanCoolZip --cli extract-zpaq EXISTING_FOLDER FIRST.zpaq SECOND.zpaq ...
                 DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
                 DanCoolZip --cli create OUTPUT INPUT...
                 DanCoolZip --cli split|span OUTPUT BYTES INPUT...

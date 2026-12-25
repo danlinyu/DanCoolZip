@@ -1,4 +1,7 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using DanCoolZip.Core;
 
 namespace DanCoolZip.Smoke;
@@ -22,6 +25,12 @@ static partial class Program
                 CommandLine.OutputFormat("test" + ArchiveFormats.Suffixes[(int)format]) == format, "Options for " + format);
         }
         create.Format.SelectedIndex = (int)ArchiveKind.Zip;
+        create.Protect.IsChecked = true;
+        Check(create.Remember.IsVisible && create.Remember.IsChecked == false, "Saving a new archive password is opt-in");
+        await Capture(create, "create-protected");
+        create.Remember.IsChecked = true;
+        create.Protect.IsChecked = false;
+        Check(!create.Remember.IsVisible && create.Remember.IsChecked == false, "Clearing password protection clears the save request");
         create.Traditional.IsChecked = true;
         create.Split.Text = "None";
         Check(!create.ReadLimits(), "Traditional split ZIP needs a size");
@@ -57,6 +66,30 @@ static partial class Program
         Check(File.ReadAllText(Path.Combine(root, "Daily notes (1).txt")) == "original", "Smart extraction keeps both files");
         await main.MergeToAsync(root, ConflictMode.KeepBoth);
         Check(File.ReadAllText(Path.Combine(root, "Daily notes (2).txt")) == "original", "Merge preserves existing names");
+        bool prompted = false;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += async (_, _) =>
+        {
+            var dialog = Application.Current.Windows.OfType<ConflictWindow>().FirstOrDefault();
+            if (dialog == null) return;
+            timer.Stop();
+            dialog.Left = -14000;
+            var row = ((StackPanel)dialog.Content).Children.OfType<StackPanel>().Single();
+            await Capture(dialog, "conflict");
+            Click(row.Children.OfType<Button>().Single(b => Equals(b.Content, "Skip")));
+            prompted = true;
+        };
+        timer.Start();
+        try { await main.MergeToAsync(root, ConflictMode.KeepBoth, true); }
+        finally { timer.Stop(); }
+        Check(prompted && !File.Exists(Path.Combine(root, "Daily notes (3).txt")), "Ask for a merge decision and skip the conflict");
+        var secured = Path.Combine(root, "protected.7z");
+        var changed = Path.Combine(root, "changed.zip");
+        await main.ProtectAsync(secured, "one", false, false);
+        await main.ProtectAsync(changed, "two", false, false);
+        using (var passwordCopy = ArchiveEngine.Open(changed, "two"))
+            Check(passwordCopy.Items.Single().Encrypted && ArchiveEngine.Preview(passwordCopy, 0, "two").SequenceEqual(File.ReadAllBytes(sample)) &&
+                main.Status.Text.Contains("Verified") && File.Exists(secured), "Desktop protects a copy and changes its password");
         string outer = Path.Combine(root, "outer.zip");
         ArchiveEngine.Create(outer, [zip], ArchiveKind.Zip, PackingLevel.Normal);
         await main.OpenAsync(outer);
@@ -69,6 +102,9 @@ static partial class Program
         await main.LaunchAsync(["--quick-7z", sample]);
         var seven = Path.ChangeExtension(sample, ".7z");
         Check(File.Exists(seven) && main.AddButton.IsEnabled, "Quick 7z allows changes with a backup");
+        Click(main.ToolsButton);
+        Check(main.EditMenu.IsEnabled && main.ProtectItem.IsEnabled && !main.ArchiveCommentItem.IsEnabled, "7z exposes supported edit commands");
+        main.ToolsMenu.IsOpen = false;
         var nested = new MainWindow(false, zip);
         Show(nested);
         await nested.OpenAsync(zip);

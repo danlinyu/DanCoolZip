@@ -33,24 +33,29 @@
                             <ContextMenu x:Name="ToolsMenu" Opened="ToolsOpened" FontSize="14" MinWidth="245">
                                 <MenuItem Header="Batch operations…" Click="BatchClick" InputGestureText="Ctrl+B"/>
                                 <MenuItem Header="File parts">
+                                    <MenuItem Header="Open ZPAQ volumes…" Click="ZpaqVolumesClick"/>
                                     <MenuItem Header="Split a file…" Click="SplitFileClick"/>
                                     <MenuItem Header="Join parts…" Click="JoinFileClick"/>
                                 </MenuItem>
                                 <MenuItem Header="Repair ZIP…" Click="RepairClick"/>
                                 <MenuItem Header="Saved passwords…" Click="PasswordsClick"/>
+                                <MenuItem Header="Recover saved passwords…" Click="RecoverClick"/>
+                                <MenuItem x:Name="SaveCurrentItem" Header="Save this archive’s password…" Click="SaveCurrentClick"/>
+                                <MenuItem x:Name="ProtectItem" Header="Change password or encrypt a copy…" Click="ProtectClick"/>
                                 <MenuItem x:Name="ScanItem" Header="Scan archive" Click="ScanClick" InputGestureText="Ctrl+Shift+S"/>
                                 <MenuItem x:Name="GalleryItem" Header="Image gallery" Click="GalleryClick" InputGestureText="Ctrl+G"/>
                                 <Separator/>
-                                <MenuItem x:Name="EditMenu" Header="Edit ZIP">
+                                <MenuItem x:Name="EditMenu" Header="Edit archive">
                                     <MenuItem Header="Add files…" Click="AddClick" InputGestureText="Insert"/>
                                     <MenuItem Header="Add folder…" Click="AddFolderClick"/>
                                     <MenuItem Header="New folder…" Click="NewFolderClick" InputGestureText="Ctrl+Shift+N"/>
-                                    <MenuItem Header="Archive comment…" Click="ArchiveCommentClick"/>
+                                    <MenuItem x:Name="ArchiveCommentItem" Header="Archive comment…" Click="ArchiveCommentClick"/>
                                 </MenuItem>
                                 <MenuItem x:Name="EncodingItem" Header="Filename encoding…" Click="EncodingClick"/>
                                 <MenuItem x:Name="InfoItem" Header="Archive information…" Click="InfoClick" InputGestureText="Alt+Enter"/>
                                 <MenuItem x:Name="ConvertItem" Header="Convert archive…" Click="ConvertClick"/>
                                 <MenuItem x:Name="MergeItem" Header="Extract into existing folder">
+                                    <MenuItem Header="Ask for each conflict…" Tag="Ask" Click="MergeClick"/>
                                     <MenuItem Header="Keep both files…" Tag="KeepBoth" Click="MergeClick"/>
                                     <MenuItem Header="Skip existing files…" Tag="Skip" Click="MergeClick"/>
                                     <MenuItem Header="Overwrite existing files…" Tag="Overwrite" Click="MergeClick"/>

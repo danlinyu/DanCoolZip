@@ -1,13 +1,16 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using Hst.Compression.Lha;
+using SharpCompress.Readers;
+using SharpCompress.Readers.Zip;
 
 namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
     // BlakHole is a sequence of little-endian file records. There is no ZIP central directory.
-    private static void ReadBh(Stream input, ZipArchive zip, CancellationToken token, int? codePage)
+    private static void ReadBh(Stream input, ZipArchive zip, CancellationToken token, int? codePage, string? password = null)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -26,16 +29,17 @@ public static partial class ArchiveEngine
                 input.Length - input.Position < nameLength + extraLength)
                 throw new InvalidDataException("Invalid BH header.");
 
-            if ((header[9] & 1) != 0) throw new NotSupportedException("Encrypted BH entries are unsupported.");
+            bool encrypted = (header[9] & 1) != 0;
             int method = header[10];
-            if (method is not (0 or 2 or 8)) throw new NotSupportedException($"Unsupported BH compression method {method}.");
+            if (method is not (0 or 1 or 2 or 3 or 8 or 12)) throw new NotSupportedException($"Unsupported BH compression method {method}.");
             uint packed = BinaryPrimitives.ReadUInt32LittleEndian(header[15..]);
             uint size = BinaryPrimitives.ReadUInt32LittleEndian(header[19..]);
             uint crc = BinaryPrimitives.ReadUInt32LittleEndian(header[23..]);
             var attributes = (FileAttributes)BinaryPrimitives.ReadUInt16LittleEndian(header[27..]);
             bool directory = attributes.HasFlag(FileAttributes.Directory);
             if (attributes.HasFlag(FileAttributes.ReparsePoint) || directory && (packed != 0 || size != 0 || method != 0) ||
-                method == 0 && packed != size || method != 0 && packed == 0)
+                encrypted && packed < 12 || method == 0 && packed != (long)size + (encrypted ? 12 : 0) ||
+                method != 0 && packed == 0)
                 throw new InvalidDataException("Invalid BH file attributes or size.");
 
             var bytes = nameBytes[..nameLength];
@@ -45,6 +49,7 @@ public static partial class ArchiveEngine
             try { name = (encoding ?? utf8).GetString(bytes); }
             catch (DecoderFallbackException) when (encoding == null) { name = ZipNames.EncodingFor(437)!.GetString(bytes); }
             name = name.Replace('\\', '/');
+            if (name.EndsWith('/') && size == 0 && packed == 0 && method == 0) directory = true;
             if (directory) name = name.TrimEnd('/');
             if (SafeName(name) != name || !names.Add(name)) throw new InvalidDataException("Unsafe or duplicate BH filename.");
             if (!directory) files.Add(name);
@@ -54,10 +59,73 @@ public static partial class ArchiveEngine
                 entry.LastWriteTime = modified;
             using var target = entry.Open();
             using var payload = new LegacyBoundedStream(input, packed);
-            using Stream decoded = method == 0 ? payload : new DeflateStream(payload, CompressionMode.Decompress, true);
-            CopyLegacyBlock(decoded, payload, target, size, crc, "BH", token);
+            if (encrypted)
+            {
+                if (string.IsNullOrEmpty(password)) throw new PasswordRequiredException("Enter the BH password.");
+                ReadProtectedBh(payload, target, header, packed, size, crc, password, token);
+                continue;
+            }
+            try
+            {
+                using Stream decoded = method switch
+                {
+                    0 => payload,
+                    1 or 3 => new LhaEntryStream(payload, new LhaEntry
+                    {
+                        Method = method == 1 ? "-lh5-" : "-lh6-",
+                        PackedSize = packed,
+                        UnpackedSize = size,
+                        HasCrc = false
+                    }),
+                    12 => CreateEggDecoder(2, payload, size),
+                    _ => new DeflateStream(payload, CompressionMode.Decompress, true)
+                };
+                CopyLegacyBlock(decoded, payload, target, size, crc, "BH", token);
+            }
+            catch (IOException ex) when (method is 1 or 3)
+            {
+                throw new InvalidDataException("Invalid BH compressed data.", ex);
+            }
         }
         while (input.Position < input.Length);
         RejectFileParents(names, files);
+    }
+
+    private static void ReadProtectedBh(LegacyBoundedStream payload, Stream output, ReadOnlySpan<byte> header,
+        uint packed, uint size, uint crc, string password, CancellationToken token)
+    {
+        if (header[10] is not (0 or 2 or 8))
+            throw new NotSupportedException("Protected BH requires stored or Deflate entries.");
+        if (packed > 128 * 1024 * 1024 || size > 128 * 1024 * 1024)
+            throw new NotSupportedException("Protected BH entries must fit in 128 MiB.");
+
+        // PACL uses traditional ZIP encryption. Supply the equivalent ZIP metadata to SharpCompress.
+        using var record = new MemoryStream(checked((int)packed + 31));
+        using var writer = new BinaryWriter(record);
+        writer.Write(0x04034b50);
+        writer.Write((ushort)20);
+        writer.Write((ushort)1);
+        writer.Write((ushort)(header[10] == 0 ? 0 : 8));
+        writer.Write(header[11..15]);
+        writer.Write(crc);
+        writer.Write(packed);
+        writer.Write(size);
+        writer.Write((ushort)1);
+        writer.Write((ushort)0);
+        writer.Write((byte)'f');
+        payload.CopyTo(record);
+        token.ThrowIfCancellationRequested();
+        record.Position = 0;
+        try
+        {
+            using var reader = ZipReader.OpenReader(record, new ReaderOptions { Password = password });
+            if (!reader.MoveToNextEntry()) throw new InvalidDataException("Incomplete protected BH entry.");
+            using var decoded = reader.OpenEntryStream();
+            CopyLegacyBlock(decoded, payload, output, size, crc, "BH", token);
+        }
+        catch (SharpCompress.Common.CryptographicException ex)
+        {
+            throw new PasswordRequiredException("Check the BH password.", ex);
+        }
     }
 }

@@ -17,14 +17,16 @@ internal sealed class PasswordVault
     private byte[]? snapshot;
     private Envelope? record;
     private string? master;
+    private bool unlocked;
     public List<SavedPassword> Entries { get; private set; } = [];
     public bool Protected => record?.Salt.Length > 0;
 
-    internal PasswordVault(string path)
+    internal PasswordVault(string path, bool restoring = false)
     {
         this.path = path;
-        if (!File.Exists(path)) return;
+        if (!File.Exists(path)) { unlocked = true; return; }
         snapshot = File.ReadAllBytes(path);
+        if (restoring) return;
         record = JsonSerializer.Deserialize<Envelope>(snapshot);
         if (record is not { Version: 1, Salt.Length: 0 or 16, Data.Length: > 0 })
             throw new InvalidDataException("Unrecognized password file.");
@@ -49,6 +51,7 @@ internal sealed class PasswordVault
             clear = ProtectedData.Unprotect(record.Data, entropy, DataProtectionScope.CurrentUser);
             Entries = JsonSerializer.Deserialize<List<SavedPassword>>(clear) ?? throw new InvalidDataException();
             master = Protected ? passphrase : null;
+            unlocked = true;
         }
         finally
         {
@@ -60,8 +63,20 @@ internal sealed class PasswordVault
     public void Save(IEnumerable<SavedPassword> entries) => Write(entries.ToList(), master);
     public void SetMaster(string? passphrase) => Write(Entries, passphrase);
 
-    private void Write(List<SavedPassword> entries, string? passphrase)
+    public string? Restore(string backup, string code, string newMaster, IReadOnlyList<SavedPassword> reviewed)
     {
+        ArgumentException.ThrowIfNullOrEmpty(newMaster);
+        var entries = PasswordBackup.Read(backup, code);
+        if (!entries.SequenceEqual(reviewed))
+            throw new IOException("The backup changed. Reopen it and review the saved passwords again.");
+        var previous = snapshot == null ? null : path + "." + Guid.NewGuid().ToString("N") + ".bak";
+        Write(entries, newMaster, previous);
+        return previous;
+    }
+
+    private void Write(List<SavedPassword> entries, string? passphrase, string? previous = null)
+    {
+        if (!unlocked && previous == null) throw new InvalidOperationException("Unlock saved passwords first.");
         var salt = string.IsNullOrEmpty(passphrase) ? [] : RandomNumberGenerator.GetBytes(16);
         var entropy = Entropy(passphrase, salt);
         var clear = JsonSerializer.SerializeToUtf8Bytes(entries);
@@ -79,12 +94,14 @@ internal sealed class PasswordVault
             try
             {
                 File.WriteAllBytes(temp, bytes);
-                File.Move(temp, path, true);
+                if (previous != null) File.Replace(temp, path, previous);
+                else File.Move(temp, path, true);
             }
             finally { File.Delete(temp); }
             snapshot = bytes;
             record = next;
             master = passphrase;
+            unlocked = true;
             Entries = entries;
         }
         finally

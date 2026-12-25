@@ -55,10 +55,13 @@ public partial class MainWindow
 
     private void ToolsOpened(object sender, RoutedEventArgs e)
     {
-        EditMenu.IsEnabled = CanChangeZip;
+        EditMenu.IsEnabled = CanChangeArchive;
+        ArchiveCommentItem.IsEnabled = CanChangeZip;
+        SaveCurrentItem.IsEnabled = !blocked && browser != null && browser.Archive.Items.Any(x => x.Encrypted);
+        ProtectItem.IsEnabled = !blocked && browser != null && browser.Archive.Items.Any(x => !x.IsFolder);
         InfoItem.IsEnabled = browser != null;
         ConvertItem.IsEnabled = !blocked && browser != null && !browser.Archive.Items.Any(i => i.Encrypted);
-        EncodingItem.IsEnabled = !blocked && browser?.Archive.Format is "ZIP" or "BH" or "ALZ";
+        EncodingItem.IsEnabled = !blocked && browser?.Archive.Format is "ZIP" or "BH" or "ALZ" or "ACE";
         MergeItem.IsEnabled = !blocked && browser != null && ExtractButton.IsEnabled;
         SmartItem.IsEnabled = !blocked && browser is { ReadOnly: false } && ExtractButton.IsEnabled;
         ScanItem.IsEnabled = browser != null && ScanButton.IsEnabled;
@@ -101,6 +104,20 @@ public partial class MainWindow
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Default apps"); }
     }
+
+    private async void SaveCurrentClick(object sender, RoutedEventArgs e)
+    {
+        if (blocked || job != null || browser == null || !browser.Archive.Items.Any(x => x.Encrypted)) return;
+        var archive = browser.Archive;
+        await RunAsync("Checking the current password", archive.FilePath, password, (key, progress, token) =>
+        {
+            if (string.IsNullOrEmpty(key)) throw new PasswordRequiredException("Enter the current password.");
+            ArchiveEngine.Test(archive, key, progress, token);
+            return () => PasswordWindow.Choose(this, false, Path.GetFileName(archive.FilePath), key);
+        });
+    }
+
+    private void RecoverClick(object sender, RoutedEventArgs e) => PasswordWindow.Recover(this);
 
     private void PasswordsClick(object sender, RoutedEventArgs e) => PasswordWindow.Choose(this, false);
 
