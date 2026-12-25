@@ -1,0 +1,33 @@
+<Window x:Class="DanCoolZip.BatchWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Style="{StaticResource BaseWindow}" Title="Batch operations" Icon="{StaticResource Logo}" ShowInTaskbar="False" Width="760" Height="590" MinWidth="600" MinHeight="480" WindowStartupLocation="CenterOwner" AllowDrop="True" PreviewDrop="OnDrop" Closing="OnClosing">
+ <Grid Margin="24,18,24,20">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,12">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="Add files" Click="AddClick"/><Button Content="Remove" Margin="8,0,0,0" Click="RemoveClick"/><Button Content="Clear" Margin="8,0,0,0" Click="ClearClick"/></StackPanel>
+   <TextBlock Text="Archives" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+  </DockPanel>
+  <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7" Background="#FAFBFE">
+   <ListView x:Name="Sources" SelectionMode="Extended" BorderThickness="0" Background="Transparent" Margin="4">
+    <ListView.View>
+     <GridView>
+      <GridViewColumn Header="Archive" Width="288">
+       <GridViewColumn.CellTemplate>
+        <DataTemplate><TextBlock Text="{Binding FileName}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" Margin="4,6" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/></DataTemplate>
+       </GridViewColumn.CellTemplate>
+      </GridViewColumn>
+      <GridViewColumn Header="Result" Width="372">
+       <GridViewColumn.CellTemplate>
+        <DataTemplate><TextBlock Text="{Binding Summary}" ToolTip="{Binding Result}" TextTrimming="CharacterEllipsis" Margin="4,6" Foreground="{StaticResource Ink}"/></DataTemplate>
+       </GridViewColumn.CellTemplate>
+      </GridViewColumn>
+     </GridView>
+    </ListView.View>
+   </ListView>
+  </Border>
+  <Grid Grid.Row="2" Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <StackPanel><TextBlock Text="Action" Style="{StaticResource Heading}" Margin="0,0,0,7"/><ComboBox x:Name="Action" Height="34" SelectionChanged="ActionChanged"><ComboBoxItem Content="Test"/><ComboBoxItem Content="Extract"/><ComboBoxItem Content="Scan"/></ComboBox></StackPanel>
+   <StackPanel Grid.Column="1" Margin="16,0,0,0"><TextBlock Text="Extraction parent folder" Style="{StaticResource Heading}" Margin="0,0,0,7"/><DockPanel><Button x:Name="Browse" DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" Click="BrowseClick"/><TextBox x:Name="Folder" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}" Height="34" VerticalContentAlignment="Center"/></DockPanel></StackPanel>
+  </Grid>
+  <StackPanel Grid.Row="3" Margin="0,15,0,0"><ProgressBar x:Name="Meter" Height="7" Minimum="0" Maximum="100"/><TextBlock x:Name="Status" Text="Add archives to begin." Margin="0,8,0,0" Style="{StaticResource Hint}"/></StackPanel>
+  <DockPanel Grid.Row="4" LastChildFill="False" Margin="0,16,0,0"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="Cancel" Content="Close" Click="CancelClick"/><Button x:Name="Run" Content="Start" Style="{StaticResource Primary}" MinWidth="90" Margin="8,0,0,0" Click="RunClick"/></StackPanel></DockPanel>
+ </Grid>
+</Window>

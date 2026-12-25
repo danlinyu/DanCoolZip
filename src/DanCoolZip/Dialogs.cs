@@ -117,10 +117,15 @@ internal static class Dialogs
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 12)
         });
+        window.MaxHeight = Math.Min(780, SystemParameters.WorkArea.Height - 32);
+        window.Content = null;
+        window.Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         (string, string)[] commands = [
             ("Open archive", "Ctrl + O"), ("New archive", "Ctrl + N"), ("Extract selection or all", "Ctrl + E"),
             ("Search all folders", "Ctrl + F"), ("Preview", "Space"), ("Open folder or preview", "Enter"),
             ("Test archive", "Ctrl + T"), ("Scan archive", "Ctrl + Shift + S"), ("Image gallery", "Ctrl + G"), ("Add files to ZIP", "Insert"), ("Delete from ZIP", "Delete"),
+            ("Batch operations", "Ctrl + B"), ("Archive information", "Alt + Enter"), ("Copy files", "Ctrl + Shift + C"),
+            ("Rename in ZIP", "F2"), ("View or edit text", "F4"), ("New ZIP folder", "Ctrl + Shift + N"),
             ("Copy path", "Ctrl + C"), ("Up one folder", "Backspace"), ("Go back", "Alt + Left"),
             ("Reload archive", "F5"), ("Close archive", "Ctrl + W"), ("Cancel or clear selection", "Esc") ];
         foreach (var (label, keys) in commands)

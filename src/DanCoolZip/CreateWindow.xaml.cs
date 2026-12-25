@@ -12,7 +12,8 @@ public partial class CreateWindow : Window
     public ObservableCollection<string> Inputs { get; } = [];
     public string Destination { get; private set; } = "";
     public ArchiveKind Kind => (ArchiveKind)Format.SelectedIndex;
-    public PackingLevel Level => Kind == ArchiveKind.Tar ? PackingLevel.Store : (PackingLevel)Compression.SelectedIndex;
+    public bool? SolidMode => Kind is ArchiveKind.SevenZip or ArchiveKind.Sfx ? Solid.IsChecked : null;
+    public PackingLevel Level => Kind is ArchiveKind.Tar or ArchiveKind.Iso ? PackingLevel.Store : (PackingLevel)Compression.SelectedIndex;
     public int? ThreadLimit { get; private set; }
     public long VolumeBytes { get; private set; }
     public string? Password => Protect.IsChecked == true ? First.Password : null;
@@ -82,9 +83,29 @@ public partial class CreateWindow : Window
 
     void FormatChanged(object sender, SelectionChangedEventArgs e)
     {
-        Protect.IsEnabled = Compression.IsEnabled = Split.IsEnabled = Threads.IsEnabled = Kind != ArchiveKind.Tar;
-        SplitNote.Visibility = Split.IsEnabled ? Visibility.Visible : Visibility.Hidden;
-        if (!Split.IsEnabled) Split.SelectedIndex = Threads.SelectedIndex = 0;
+        Solid.Visibility = Kind is ArchiveKind.SevenZip or ArchiveKind.Sfx ? Visibility.Visible : Visibility.Collapsed;
+        Protect.IsEnabled = ArchiveFormats.SupportsPassword(Kind);
+        Split.IsEnabled = ArchiveFormats.SupportsSplit(Kind);
+        Compression.IsEnabled = Kind is not (ArchiveKind.Tar or ArchiveKind.Iso);
+        Threads.IsEnabled = Compression.IsEnabled && Kind != ArchiveKind.Lzh;
+        if (!Split.IsEnabled) Split.SelectedIndex = 0;
+        if (!Threads.IsEnabled) Threads.SelectedIndex = 0;
+        SplitNote.Text = Kind switch
+        {
+            ArchiveKind.Zip or ArchiveKind.SevenZip => "Keep split files together. Open the first part (.001) to read them.",
+            ArchiveKind.Sfx => "Windows self-extracting archive. The recipient can choose a folder.",
+            ArchiveKind.Lzh => "LH7 compression with stored fallback. Use short ASCII names.",
+            ArchiveKind.Iso => "Make a Joliet disc image from files or folders.",
+            ArchiveKind.ZipX => "XZ compression. For 4 GiB or more choose ZIP or 7z.",
+            _ when ArchiveFormats.OneFile(Kind) => "Choose one file. For folders, select TGZ, TBZ2 or TXZ.",
+            _ => "Combine files and folders into one archive."
+        };
+        if (Inputs.Count == 1 && !Directory.Exists(Inputs[0]))
+        {
+            string current = FileName.Text;
+            if (current == Path.GetFileNameWithoutExtension(Inputs[0]) || current == Path.GetFileName(Inputs[0]))
+                FileName.Text = ArchiveFormats.OneFile(Kind) ? Path.GetFileName(Inputs[0]) : Path.GetFileNameWithoutExtension(Inputs[0]);
+        }
         if (!Protect.IsEnabled) Protect.IsChecked = false;
         ProtectionChanged(sender, e);
     }
@@ -96,7 +117,8 @@ public partial class CreateWindow : Window
         if (enabled) First.Focus();
         SecurityNote.Text = (Kind, enabled) switch
         {
-            (ArchiveKind.Tar, _) => "TAR stores files without compression or a password.",
+            _ when !Protect.IsEnabled => "Choose ZIP or 7z for password protection.",
+            (ArchiveKind.Sfx, true) or
             (ArchiveKind.SevenZip, true) => "Enter the password twice. File names will also be encrypted.",
             (ArchiveKind.Zip, true) => "Enter the password twice. File names stay visible.",
             (ArchiveKind.SevenZip, false) => "A password protects the files and their names.",
@@ -114,8 +136,8 @@ public partial class CreateWindow : Window
     {
         VolumeBytes = 0;
         ThreadLimit = null;
-        if (Kind == ArchiveKind.Tar) return true;
-        if (!string.Equals(Split.Text.Trim(), "None", StringComparison.OrdinalIgnoreCase))
+        if (!Threads.IsEnabled && !Split.IsEnabled) return true;
+        if (Split.IsEnabled && !string.Equals(Split.Text.Trim(), "None", StringComparison.OrdinalIgnoreCase))
         {
             if (!int.TryParse(Split.Text.Trim(), out int size) || size < 1)
             {
@@ -124,7 +146,7 @@ public partial class CreateWindow : Window
             }
             VolumeBytes = size * 1048576L;
         }
-        if (!string.Equals(Threads.Text.Trim(), "Auto", StringComparison.OrdinalIgnoreCase))
+        if (Threads.IsEnabled && !string.Equals(Threads.Text.Trim(), "Auto", StringComparison.OrdinalIgnoreCase))
         {
             if (!int.TryParse(Threads.Text.Trim(), out int threads) || threads is < 1 or > 64)
             {
@@ -139,8 +161,10 @@ public partial class CreateWindow : Window
     void CreateClick(object sender, RoutedEventArgs e)
     {
         string name = FileName.Text.Trim();
-        string extension = Kind switch { ArchiveKind.Zip => ".zip", ArchiveKind.SevenZip => ".7z", _ => ".tar" };
+        string extension = ArchiveFormats.Suffixes[(int)Kind];
         if (Inputs.Count == 0) Error.Text = "Add at least one file or folder.";
+        else if (ArchiveFormats.OneFile(Kind) && (Inputs.Count != 1 || !File.Exists(Inputs[0])))
+            Error.Text = "Select one file, or choose a TAR format for folders.";
         else if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.'))
             Error.Text = "Choose a valid file name.";
         else if (!Path.IsPathFullyQualified(Folder.Text) || !Directory.Exists(Folder.Text))

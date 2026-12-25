@@ -11,12 +11,22 @@ public partial class MainWindow
 {
     internal async Task LaunchAsync(string[] args)
     {
+        if (args is ["--quick-zip" or "--quick-7z", var source])
+        {
+            await QuickCreateAsync(source, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
+            return;
+        }
+        if (args is ["--batch" or "--batch-test" or "--batch-scan" or "--batch-extract", ..])
+        {
+            ShowBatch(args[1..], args[0] switch { "--batch-scan" => "Scan", "--batch-extract" => "Extract", _ => "Test" });
+            return;
+        }
         if (args is ["--compress", ..] && args.Length > 1)
         {
             await NewAsync(args[1..]);
             return;
         }
-        if (args is not ["--open" or "--extract" or "--test" or "--scan" or "--repair", var path])
+        if (args is not ["--open" or "--extract" or "--smart" or "--test" or "--scan" or "--repair", var path])
         {
             await ReceiveAsync(args);
             return;
@@ -28,6 +38,7 @@ public partial class MainWindow
         switch (args[0])
         {
             case "--extract": await ExtractToAsync(Path.GetDirectoryName(browser.Archive.FilePath)!); break;
+            case "--smart": await ExtractToAsync(Path.GetDirectoryName(browser.Archive.FilePath)!, true); break;
             case "--test": await TestAsync(); break;
             case "--scan": await ScanAsync(); break;
         }
@@ -42,6 +53,11 @@ public partial class MainWindow
 
     private void ToolsOpened(object sender, RoutedEventArgs e)
     {
+        EditMenu.IsEnabled = CanChangeZip;
+        InfoItem.IsEnabled = browser != null;
+        ConvertItem.IsEnabled = !blocked && browser != null && !browser.Archive.Items.Any(i => i.Encrypted);
+        EncodingItem.IsEnabled = !blocked && browser?.Archive is { Format: "ZIP", IsSplit: false };
+        SmartItem.IsEnabled = !blocked && browser is { ReadOnly: false } && ExtractButton.IsEnabled;
         ScanItem.IsEnabled = browser != null && ScanButton.IsEnabled;
         GalleryItem.IsEnabled = browser != null && GalleryButton.IsEnabled;
         try

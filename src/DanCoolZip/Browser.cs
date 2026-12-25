@@ -12,7 +12,8 @@ internal sealed class Browser
     public int FileCount { get; }
     public int FolderCount => folders.Count - 1;
     public long Size { get; }
-    public bool Editable => !Archive.IsSplit && Archive.Format == "ZIP" && !Archive.Items.Any(x => x.Encrypted);
+    public bool ReadOnly { get; set; }
+    public bool Editable => !ReadOnly && Archive.CanEditZip;
 
     readonly Dictionary<string, Node> folders = new(StringComparer.OrdinalIgnoreCase);
     readonly List<Node> all = [];

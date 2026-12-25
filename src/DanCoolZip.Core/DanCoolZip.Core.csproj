@@ -7,6 +7,14 @@
     <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="DiscUtils.Iso9660" Version="0.16.13" />
+    <PackageReference Include="K4os.Compression.LZ4.Streams" Version="1.3.10" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <PackageReference Include="SharpAESCrypt" Version="3.0.0" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+    <PackageReference Include="UTF.Unknown" Version="2.8.0" />
+    <None Include="../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe" Condition="Exists('../DanCoolZip.Zpaq/bin/DanCoolZip.Zpaq.exe')" Link="x64/DanCoolZip.Zpaq.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Zpaq/bin/libzpaq.txt" Condition="Exists('../DanCoolZip.Zpaq/bin/libzpaq.txt')" Link="licenses/libzpaq.txt" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="DanCoolZip.Tests" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
     <PackageReference Include="SharpSevenZip" Version="2.0.137" GeneratePathProperty="true" />

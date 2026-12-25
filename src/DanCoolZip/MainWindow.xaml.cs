@@ -13,7 +13,8 @@ namespace DanCoolZip;
 
 public partial class MainWindow : Window
 {
-    const string Extensions = "*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.xz;*.bz2;*.cab;*.iso;*.jar;*.apk;*.wim;*.zipx;*.001;*.z01";
+    static string Extensions => ArchiveFormats.Filter;
+    Preferences preferences = Preferences.Load();
     readonly RecentArchives recent;
     readonly Stack<Node> history = [];
     readonly SemaphoreSlim reader = new(1);
@@ -28,9 +29,14 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(true) { }
 
-    internal MainWindow(bool remember)
+    readonly string? nestedFile;
+
+    internal MainWindow(bool remember, string? nestedFile = null)
     {
+        this.nestedFile = nestedFile;
+        if (!remember && nestedFile == null) preferences = new Preferences();
         recent = new RecentArchives(remember);
+        preferences.ApplyAccent();
         InitializeComponent();
         RefreshHome();
         SizeChanged += (_, _) => FitPanels();
@@ -44,14 +50,18 @@ public partial class MainWindow : Window
             Loaded += async (_, _) =>
             {
                 var paths = Environment.GetCommandLineArgs().Skip(1).ToArray();
-                if (paths.Length > 0) await LaunchAsync(paths);
+                if (paths.Length > 0)
+                {
+                    try { await LaunchAsync(paths); }
+                    catch (Exception ex) { MessageBox.Show(this, ex.Message, "DanCoolZip"); }
+                }
             };
     }
 
     void RefreshHome()
     {
         Recents.ItemsSource = recent.Paths.Select(p => new FileInfo(p)).ToList();
-        RecentPanel.Visibility = Visible(recent.Paths.Count > 0);
+        RecentPanel.Visibility = Visible(preferences.RememberRecent && recent.Paths.Count > 0);
         FitPanels();
     }
 
@@ -76,7 +86,12 @@ public partial class MainWindow : Window
     void OnClosing(object? sender, CancelEventArgs e)
     {
         preview?.Cancel();
-        if (job == null) return;
+        if (job == null)
+        {
+            browser?.Archive.Dispose();
+            CleanupTemporaryFiles();
+            return;
+        }
         e.Cancel = true;
         CancelClick(this, new RoutedEventArgs());
     }
@@ -85,6 +100,7 @@ public partial class MainWindow : Window
     {
         if (job != null) return;
         preview?.Cancel();
+        browser?.Archive.Dispose();
         browser = null;
         password = null;
         current = null;
@@ -103,6 +119,7 @@ public partial class MainWindow : Window
 
     void SaveRecent(string? file)
     {
+        if (file != null && (!preferences.RememberRecent || temporaryFiles.Any(p => file.StartsWith(p.FullName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))) return;
         try { recent.Record(file); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -119,19 +136,28 @@ public partial class MainWindow : Window
 
     async void OpenClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Open archive", Filter = $"Archives|{Extensions}|All files|*.*" };
-        if (dialog.ShowDialog(this) == true) await OpenAsync(dialog.FileName);
+        var dialog = new OpenFileDialog { Title = "Open archive", Multiselect = true, Filter = $"Archives|{Extensions}|All files|*.*" };
+        if (dialog.ShowDialog(this) != true) return;
+        if (dialog.FileNames.Length > 1) ShowBatch(dialog.FileNames);
+        else await OpenAsync(dialog.FileName);
     }
 
-    internal Task OpenAsync(string file) => RunAsync("Opening archive", file, null, (key, progress, token) =>
+    internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null) => RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
     {
-        var result = new Browser(ArchiveEngine.Open(file, key, token));
-        token.ThrowIfCancellationRequested();
+        var result = new Browser(ArchiveEngine.Open(file, key, token, codePage));
+        if (token.IsCancellationRequested)
+        {
+            result.Archive.Dispose();
+            token.ThrowIfCancellationRequested();
+        }
         return () => Display(result, key);
     });
 
     void Display(Browser next, string? key, string folder = "")
     {
+        if (browser?.Archive != next.Archive) browser?.Archive.Dispose();
+        next.ReadOnly = string.Equals(next.Archive.FilePath, nestedFile, StringComparison.OrdinalIgnoreCase);
+        next.Archive.BackupBeforeEdit = preferences.BackupZip;
         browser = next;
         blocked = false;
         password = key;
@@ -139,7 +165,7 @@ public partial class MainWindow : Window
         history.Clear();
         Workspace.Visibility = Visibility.Visible;
         Home.Visibility = Visibility.Collapsed;
-        Caption.Text = next.Root.Name;
+        Caption.Text = next.Root.Name + (next.ReadOnly ? " (read-only copy)" : "");
         Caption.ToolTip = next.Archive.FilePath;
         Title = Caption.Text + " · DanCoolZip";
         Tree.ItemsSource = new[] { next.Root };
@@ -278,6 +304,7 @@ public partial class MainWindow : Window
 
     void CheckBlank(object sender, MouseButtonEventArgs e)
     {
+        dragOrigin = e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(Files, source) is DataGridRow ? e.GetPosition(Files) : null;
         if (e.OriginalSource is DependencyObject obj && ItemsControl.ContainerFromElement(Files, obj) == null
             && obj is DataGrid or ScrollContentPresenter) Files.UnselectAll();
     }
@@ -292,6 +319,7 @@ public partial class MainWindow : Window
     {
         if (Files.SelectedItem is not Node n) return;
         if (n.IsFolder) Navigate(n);
+        else if (ArchiveFormats.IsArchive(n.Name)) InsideClick(sender, e);
         else SetPreview(true);
     }
 
@@ -306,6 +334,18 @@ public partial class MainWindow : Window
     {
         var menu = (ContextMenu)sender;
         foreach (var item in menu.Items.OfType<MenuItem>()) item.IsEnabled = Files.SelectedItems.Count > 0;
+        bool one = Files.SelectedItems.Count == 1;
+        var node = one ? Files.SelectedItem as Node : null;
+        bool file = node is { IsFolder: false };
+        ContextExtract.IsEnabled = !blocked && Files.SelectedItems.Count > 0;
+        ContextCopy.IsEnabled = ContextExtract.IsEnabled;
+        ContextComment.IsEnabled = !blocked && one && node?.Item != null;
+        ContextRename.IsEnabled = one && CanChangeZip;
+        ContextFolder.IsEnabled = CanChangeZip;
+        ContextEditCopy.IsEnabled = ContextReplace.IsEnabled = file && CanChangeZip;
+        ContextInside.IsEnabled = !blocked && file && ArchiveFormats.IsArchive(node!.Name);
+        ContextText.IsEnabled = !blocked && file && node!.Text;
+        ContextText.Header = CanChangeZip ? "Edit text…" : "View text…";
         ContextDelete.IsEnabled = DeleteButton.IsEnabled;
     }
 
@@ -335,6 +375,7 @@ public partial class MainWindow : Window
         {
             switch (key)
             {
+                case Key.B: BatchClick(sender, e); break;
                 case Key.O: OpenClick(sender, e); break;
                 case Key.N: NewClick(sender, e); break;
                 case Key.W: HomeClick(sender, e); break;
@@ -346,6 +387,9 @@ public partial class MainWindow : Window
                 default: return;
             }
         }
+        else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Enter && browser != null) InfoClick(sender, e);
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.C && browser != null) CopyFilesClick(sender, e);
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.N && CanChangeZip) NewFolderClick(sender, e);
         else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.S && browser != null) ScanClick(sender, e);
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Left) BackClick(sender, e);
         else if (key == Key.F1) HelpClick(sender, e);
@@ -364,6 +408,8 @@ public partial class MainWindow : Window
                 case Key.Enter when Files.IsKeyboardFocusWithin: ActivateClick(sender, e); break;
                 case Key.Delete when DeleteButton.IsEnabled: DeleteClick(sender, e); break;
                 case Key.Insert when AddButton.IsEnabled: AddClick(sender, e); break;
+                case Key.F2 when CanChangeZip: RenameClick(sender, e); break;
+                case Key.F4: EditTextClick(sender, e); break;
                 case Key.F5: _ = OpenAsync(browser.Archive.FilePath); break;
                 default: return;
             }
@@ -373,19 +419,20 @@ public partial class MainWindow : Window
     }
 
     static bool IsArchive(string[] paths) => paths.Length == 1 && !Directory.Exists(paths[0]) &&
-        Extensions.Split(';').Any(s => paths[0].EndsWith(s[1..], StringComparison.OrdinalIgnoreCase));
+        ArchiveFormats.IsArchive(paths[0]);
 
     void DragFiles(object sender, DragEventArgs e)
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         e.Handled = true;
-        if (job != null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+        if (draggingOut || job != null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
         {
             e.Effects = DragDropEffects.None;
             return;
         }
         e.Effects = DragDropEffects.Copy;
-        DropTitle.Text = IsArchive(paths) ? "Open archive" : "Create a new archive";
+        DropTitle.Text = CanChangeZip && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0
+            ? "Add to ZIP" : IsArchive(paths) ? "Open archive" : "Create a new archive";
         DropCue.Visibility = Visibility.Visible;
     }
 
@@ -394,10 +441,12 @@ public partial class MainWindow : Window
     async void DropFiles(object sender, DragEventArgs e)
     {
         EndDrag(sender, e);
-        if (job == null && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        if (!draggingOut && job == null && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
             e.Handled = true;
-            await ReceiveAsync(paths);
+            if (CanChangeZip && !IsArchive(paths) && (e.KeyStates & DragDropKeyStates.ControlKey) == 0)
+                await EditAsync(paths, []);
+            else await ReceiveAsync(paths);
         }
     }
 

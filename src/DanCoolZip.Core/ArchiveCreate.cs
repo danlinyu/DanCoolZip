@@ -4,19 +4,46 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
+    public static void ConvertArchive(ArchiveIndex source, string destination, ArchiveKind kind,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken token = default)
+    {
+        if (source.Items.Any(i => i.Encrypted))
+            throw new InvalidOperationException("Conversion would remove encryption. Extract and create a protected archive instead.");
+        if (Path.Exists(destination)) throw new IOException("Choose a new output file.");
+        var scratch = Directory.CreateTempSubdirectory("DanCoolZip-");
+        try
+        {
+            var root = Extract(source, null, scratch.FullName, progress: progress, token: token, preserveTree: true);
+            var inputs = Directory.GetFileSystemEntries(root);
+            Create(destination, inputs, kind, PackingLevel.Normal, progress: progress, token: token);
+        }
+        finally { scratch.Delete(true); }
+    }
+
     public static void Create(string destination, IReadOnlyList<string> inputs, ArchiveKind kind,
         PackingLevel level, string? password = null, IProgress<ArchiveProgress>? progress = null,
-        CancellationToken token = default, int? threads = null)
+        CancellationToken token = default, int? threads = null, bool? solid = null)
     {
+        if (kind is ArchiveKind.ZipX or ArchiveKind.Lzh or ArchiveKind.Sfx)
+        {
+            CreateSpecial(destination, inputs, kind, level, password, progress, token, threads, solid);
+            return;
+        }
+        if (kind is ArchiveKind.GZip or ArchiveKind.Xz or ArchiveKind.BZip2 or ArchiveKind.Tgz or ArchiveKind.Tbz2 or ArchiveKind.Txz)
+        {
+            CreateCompressed(destination, inputs, kind, level, password, progress, token, threads);
+            return;
+        }
         token.ThrowIfCancellationRequested();
         if (threads is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(threads));
+        if (!Enum.IsDefined(level)) throw new ArgumentOutOfRangeException(nameof(level));
         destination = Path.GetFullPath(destination);
         if (File.Exists(destination) || Directory.Exists(destination))
             throw new IOException("Destination already exists.");
         if (inputs.Count == 0)
             throw new ArgumentException("Select at least one input.");
-        if (kind == ArchiveKind.Tar && !string.IsNullOrEmpty(password))
-            throw new ArgumentException("TAR does not support passwords.");
+        if (kind is ArchiveKind.Tar or ArchiveKind.Iso && !string.IsNullOrEmpty(password))
+            throw new ArgumentException("This format does not support passwords.");
         var destinationParent = Path.GetDirectoryName(destination)!;
         if (!Directory.Exists(destinationParent))
             throw new DirectoryNotFoundException(destinationParent);
@@ -34,10 +61,23 @@ public static partial class ArchiveEngine
             CollectCreationEntries(source, name, entries, token);
         }
 
+        if (kind == ArchiveKind.Iso)
+        {
+            CreateIso(destination, entries, progress, token);
+            return;
+        }
+
         string? stage = null;
         var temp = Path.Combine(destinationParent, ".dancoolzip-output-" + Guid.NewGuid().ToString("N"));
         try
         {
+            if (kind == ArchiveKind.Zip && level == PackingLevel.Fast && string.IsNullOrEmpty(password) && threads == null)
+            {
+                FastZip(temp, entries, progress, token);
+                token.ThrowIfCancellationRequested();
+                File.Move(temp, destination, false);
+                return;
+            }
             string root;
             string[] paths;
             if (parents.Count == 1)
@@ -103,6 +143,7 @@ public static partial class ArchiveEngine
                 ZipEncryptionMethod = ZipEncryptionMethod.Aes256,
                 EncryptHeaders = kind == ArchiveKind.SevenZip && !string.IsNullOrEmpty(password)
             };
+            if (kind == ArchiveKind.SevenZip && solid.HasValue) compressor.CustomParameters.Add("s", solid.Value ? "on" : "off");
             if (kind == ArchiveKind.Zip) compressor.CustomParameters.Add("cu", "on");
             if (kind != ArchiveKind.Tar && threads.HasValue)
                 compressor.CustomParameters.Add("mt", threads.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));

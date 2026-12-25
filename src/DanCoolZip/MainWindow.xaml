@@ -31,11 +31,24 @@
                         </StackPanel>
                         <Button.ContextMenu>
                             <ContextMenu x:Name="ToolsMenu" Opened="ToolsOpened" FontSize="14" MinWidth="245">
+                                <MenuItem Header="Batch operations…" Click="BatchClick" InputGestureText="Ctrl+B"/>
                                 <MenuItem Header="Repair ZIP…" Click="RepairClick"/>
                                 <MenuItem Header="Saved passwords…" Click="PasswordsClick"/>
                                 <MenuItem x:Name="ScanItem" Header="Scan archive" Click="ScanClick" InputGestureText="Ctrl+Shift+S"/>
                                 <MenuItem x:Name="GalleryItem" Header="Image gallery" Click="GalleryClick" InputGestureText="Ctrl+G"/>
                                 <Separator/>
+                                <MenuItem x:Name="EditMenu" Header="Edit ZIP">
+                                    <MenuItem Header="Add files…" Click="AddClick" InputGestureText="Insert"/>
+                                    <MenuItem Header="Add folder…" Click="AddFolderClick"/>
+                                    <MenuItem Header="New folder…" Click="NewFolderClick" InputGestureText="Ctrl+Shift+N"/>
+                                    <MenuItem Header="Archive comment…" Click="ArchiveCommentClick"/>
+                                </MenuItem>
+                                <MenuItem x:Name="EncodingItem" Header="Filename encoding…" Click="EncodingClick"/>
+                                <MenuItem x:Name="InfoItem" Header="Archive information…" Click="InfoClick" InputGestureText="Alt+Enter"/>
+                                <MenuItem x:Name="ConvertItem" Header="Convert archive…" Click="ConvertClick"/>
+                                <MenuItem x:Name="SmartItem" Header="Extract here (smart)" Click="SmartClick"/>
+                                <Separator/>
+                                <MenuItem Header="Settings…" Click="SettingsClick"/>
                                 <MenuItem x:Name="ExplorerItem" Header="Explorer integration" Click="ExplorerClick"/>
                                 <MenuItem Header="Choose default apps…" Click="DefaultsClick"/>
                             </ContextMenu>
@@ -65,8 +78,13 @@
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8E5;"/><TextBlock Text="Open archive" Margin="10,0,0,0"/></StackPanel>
                     </Button>
                     <Button Click="NewClick" Margin="12,0,0,0" Width="163" Height="44" ToolTip="Ctrl+N" AutomationProperties.Name="New archive">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Foreground="{StaticResource Accent}" Text="&#xE710;"/><TextBlock FontWeight="SemiBold" Text="New archive" Margin="10,0,0,0"/></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Foreground="{DynamicResource Accent}" Text="&#xE710;"/><TextBlock FontWeight="SemiBold" Text="New archive" Margin="10,0,0,0"/></StackPanel>
                     </Button>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,0">
+                    <Button Content="Batch operations" Click="BatchClick" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
+                    <Border Style="{StaticResource Rule}" Height="15"/>
+                    <Button Content="Repair ZIP" Click="RepairClick" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
                 </StackPanel>
             </StackPanel>
             <Grid x:Name="RecentPanel" Visibility="Collapsed" Grid.Row="1" MaxWidth="670" Margin="38,0,38,16">
@@ -90,7 +108,7 @@
             </Grid>
             <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Background="{StaticResource Cloud}">
                 <Grid Margin="18,0">
-                    <TextBlock Style="{StaticResource Hint}" Text="Create ZIP, 7z and TAR"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="Create ZIP, 7z, ISO and 10 more"/>
                     <TextBlock Style="{StaticResource Hint}" Text="Open ZIP, 7z, RAR, TAR and more" HorizontalAlignment="Right"/>
                 </Grid>
             </Border>
@@ -184,13 +202,21 @@
                     <DataGrid Grid.Column="2" x:Name="Files" SizeChanged="ResizeColumns" BorderThickness="0" Background="White" GridLinesVisibility="None" HeadersVisibility="Column"
                               AutoGenerateColumns="False" SelectionMode="Extended" SelectionUnit="FullRow" IsReadOnly="True" RowHeight="38"
                               CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="False" EnableRowVirtualization="True"
-                              SelectionChanged="SelectionChanged" MouseDoubleClick="ActivateRow" PreviewMouseLeftButtonDown="CheckBlank" PreviewMouseRightButtonDown="SelectContextRow">
+                              PreviewMouseMove="BeginFileDrag" SelectionChanged="SelectionChanged" MouseDoubleClick="ActivateRow" PreviewMouseLeftButtonDown="CheckBlank" PreviewMouseRightButtonDown="SelectContextRow">
                         <DataGrid.ContextMenu>
                             <ContextMenu Opened="ContextOpened">
-                                <MenuItem Header="Extract selection…" Click="ExtractClick" InputGestureText="Ctrl+E"/>
+                                <MenuItem x:Name="ContextExtract" Header="Extract selection…" Click="ExtractClick" InputGestureText="Ctrl+E"/>
                                 <MenuItem Header="Open folder or preview" Click="ActivateClick" InputGestureText="Enter"/>
+                                <MenuItem x:Name="ContextInside" Header="Open archive inside" Click="InsideClick"/>
+                                <MenuItem x:Name="ContextText" Header="Edit text…" Click="EditTextClick" InputGestureText="F4"/>
+                                <MenuItem x:Name="ContextCopy" Header="Copy files" Click="CopyFilesClick" InputGestureText="Ctrl+Shift+C"/>
                                 <MenuItem Header="Copy path" Click="CopyPathClick" InputGestureText="Ctrl+C"/>
                                 <Separator/>
+                                <MenuItem x:Name="ContextComment" Header="Comment…" Click="CommentClick"/>
+                                <MenuItem x:Name="ContextRename" Header="Rename…" Click="RenameClick" InputGestureText="F2"/>
+                                <MenuItem x:Name="ContextEditCopy" Header="Edit a working copy…" Click="EditCopyClick"/>
+                                <MenuItem x:Name="ContextReplace" Header="Replace file…" Click="ReplaceClick"/>
+                                <MenuItem x:Name="ContextFolder" Header="New folder…" Click="NewFolderClick"/>
                                 <MenuItem x:Name="ContextDelete" Header="Delete from ZIP…" Click="DeleteClick" InputGestureText="Del"/>
                             </ContextMenu>
                         </DataGrid.ContextMenu>
@@ -232,19 +258,19 @@
             </Border>
             <DockPanel Grid.Row="3" Margin="16,0">
                 <TextBlock DockPanel.Dock="Right" x:Name="Totals" Margin="15,0,0,0" Style="{StaticResource Hint}"/>
-                <Button DockPanel.Dock="Right" x:Name="ShowResult" Style="{StaticResource Quiet}" Click="RevealClick" Content="Open folder" Visibility="Collapsed" Foreground="{StaticResource Accent}" FontSize="13"/>
+                <Button DockPanel.Dock="Right" x:Name="ShowResult" Style="{StaticResource Quiet}" Click="RevealClick" Content="Open folder" Visibility="Collapsed" Foreground="{DynamicResource Accent}" FontSize="13"/>
                 <TextBlock x:Name="Status" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Grid>
-        <Border Grid.Row="1" x:Name="DropCue" Visibility="Collapsed" IsHitTestVisible="False" Background="#F2EDF5FF" BorderBrush="{StaticResource Accent}" BorderThickness="2" CornerRadius="10" Margin="12">
-            <TextBlock x:Name="DropTitle" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border Grid.Row="1" x:Name="DropCue" Visibility="Collapsed" IsHitTestVisible="False" Background="#F2EDF5FF" BorderBrush="{DynamicResource Accent}" BorderThickness="2" CornerRadius="10" Margin="12">
+            <TextBlock x:Name="DropTitle" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <Border Grid.Row="1" x:Name="Busy" Visibility="Collapsed" Background="#6218273F">
             <Border Background="White" CornerRadius="11" Width="392" Padding="25" VerticalAlignment="Center">
                 <StackPanel>
                     <TextBlock x:Name="JobTitle" FontSize="19" FontWeight="SemiBold"/>
                     <TextBlock x:Name="JobDetail" Style="{StaticResource Hint}" TextTrimming="CharacterEllipsis" Margin="0,9,0,15"/>
-                    <ProgressBar x:Name="Meter" IsIndeterminate="True" Height="6" BorderThickness="0" Foreground="{StaticResource Accent}"/>
+                    <ProgressBar x:Name="Meter" IsIndeterminate="True" Height="6" BorderThickness="0" Foreground="{DynamicResource Accent}"/>
                     <Button x:Name="CancelJob" HorizontalAlignment="Right" Margin="0,20,0,0" Click="CancelClick" Content="Cancel"/>
                 </StackPanel>
             </Border>

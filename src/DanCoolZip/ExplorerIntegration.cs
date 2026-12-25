@@ -1,4 +1,5 @@
 using System.IO;
+using DanCoolZip.Core;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 
@@ -10,8 +11,7 @@ internal static class ExplorerIntegration
     private const string Capabilities = @"Software\DanCoolZip\Capabilities";
     private const string Registered = @"Software\RegisteredApplications";
     private const string Classes = @"Software\Classes\";
-    private static readonly string[] Extensions =
-        [".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".cab", ".iso", ".jar", ".apk", ".wim", ".zipx", ".001", ".z01"];
+    private static string[] Extensions => ArchiveFormats.Extensions;
 
     internal static void Install(string exePath)
     {
@@ -110,9 +110,12 @@ internal static class ExplorerIntegration
                 Add(path + @"\command", "", Command(action));
             }
             Verb("01Compress", "Compress with DanCoolZip", "--compress");
+            Verb("07Zip", "Create ZIP here", "--quick-zip");
+            Verb("08SevenZip", "Create 7z here", "--quick-7z");
             if (folder) return;
             Verb("02Open", "Open archive", "--open", archiveFilter);
             Verb("03Extract", "Extract archive", "--extract", archiveFilter);
+            Verb("03Smart", "Extract here (smart)", "--smart", archiveFilter);
             Verb("04Test", "Test archive", "--test", archiveFilter);
             Verb("05Scan", "Scan archive", "--scan", archiveFilter);
             Verb("06Repair", "Repair ZIP archive", "--repair", "System.FileExtension:=\".zip\"");

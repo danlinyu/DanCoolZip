@@ -7,6 +7,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args is ["--cli", .. var commands])
+        {
+            Shutdown(CommandLine.Run(commands));
+            return;
+        }
         if (e.Args is ["--register"] or ["--unregister"])
         {
             try

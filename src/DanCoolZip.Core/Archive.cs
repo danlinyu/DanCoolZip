@@ -1,11 +1,16 @@
 namespace DanCoolZip.Core;
 
-public enum ArchiveKind { Zip, SevenZip, Tar }
+public enum ArchiveKind { Zip, SevenZip, Tar, GZip, Xz, Tgz, BZip2, Tbz2, Txz, Iso, ZipX, Lzh, Sfx }
 public enum PackingLevel { Store, Fast, Normal, Maximum }
 
-public sealed record ArchiveItem(int Id, string Path, bool IsFolder, long Size, DateTime Modified, bool Encrypted);
+public sealed record ArchiveItem(int Id, string Path, bool IsFolder, long Size, DateTime Modified, bool Encrypted)
+{
+    public string Comment { get; init; } = "";
+    public uint Crc { get; init; }
+    public string Method { get; init; } = "";
+}
 
-public sealed class ArchiveIndex
+public sealed class ArchiveIndex : IDisposable
 {
     internal ArchiveIndex(FileInfo file, string format, List<ArchiveItem> items, FileInfo[]? parts = null)
     {
@@ -20,6 +25,16 @@ public sealed class ArchiveIndex
     internal FileInfo[] Parts { get; }
     internal bool Numbered => ArchiveEngine.IsNumbered(FilePath);
     public bool IsSplit => Parts.Length > 1 || Numbered;
+    internal bool IsStream { get; init; }
+    internal FileStream? Container { get; init; }
+    public int? CodePage { get; init; }
+    public string Comment { get; init; } = "";
+    public bool BackupBeforeEdit { get; set; }
+    internal string? BackupName => BackupBeforeEdit ?
+        FilePath + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8] + ".bak" : null;
+    public bool CanEditZip => Format == "ZIP" && Container == null && !IsSplit && !Items.Any(x => x.Encrypted) &&
+        !Path.GetExtension(FilePath).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+    public void Dispose() => Container?.Dispose();
     public string FilePath { get; }
     public string Format { get; }
     public long Length { get; }

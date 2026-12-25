@@ -30,13 +30,13 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                     <StackPanel x:Name="EmptySources" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" Foreground="{StaticResource Accent}" Margin="0,0,0,8" FontSize="28" HorizontalAlignment="Center"/>
+                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" Foreground="{DynamicResource Accent}" Margin="0,0,0,8" FontSize="28" HorizontalAlignment="Center"/>
                         <TextBlock Style="{StaticResource Hint}" Text="Drop files or folders here"/>
                     </StackPanel>
                 </Grid>
             </Border>
             <Grid Grid.Row="2" Margin="0,16,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="118"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,14,0">
                     <TextBlock Text="Archive name" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <TextBox x:Name="FileName" Height="34" Text="Archive" AutomationProperties.Name="Archive name"/>
@@ -45,6 +45,10 @@
                     <TextBlock Text="Format" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <ComboBox x:Name="Format" Height="34" VerticalContentAlignment="Center" SelectionChanged="FormatChanged" AutomationProperties.Name="Archive format">
                         <ComboBoxItem Content="ZIP"/><ComboBoxItem Content="7z"/><ComboBoxItem Content="TAR"/>
+                        <ComboBoxItem Content="GZ"/><ComboBoxItem Content="XZ"/><ComboBoxItem Content="TGZ"/>
+                        <ComboBoxItem Content="BZ2"/><ComboBoxItem Content="TBZ2"/><ComboBoxItem Content="TXZ"/>
+                        <ComboBoxItem Content="ISO (Joliet)"/><ComboBoxItem Content="ZIPX (XZ)"/>
+                        <ComboBoxItem Content="LZH"/><ComboBoxItem Content="EXE (SFX)"/>
                     </ComboBox>
                 </StackPanel>
             </Grid>
@@ -81,8 +85,10 @@
                 <StackPanel>
                     <TextBlock Text="Compression" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <ComboBox x:Name="Compression" VerticalContentAlignment="Center" Height="34" SelectedIndex="2" AutomationProperties.Name="Compression">
-                        <ComboBoxItem Content="Store only"/><ComboBoxItem Content="Fast"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Maximum"/>
+                        <ComboBoxItem Content="Store only"/><ComboBoxItem Content="Fast" ToolTip="For ZIP with Auto threads and no password, skip compression when a sample of a large file does not shrink."/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Maximum"/>
                     </ComboBox>
+                    <CheckBox x:Name="Solid" Content="Solid compression" IsChecked="True" Visibility="Collapsed"
+                              ToolTip="Compress files together for a smaller archive. Turn off for faster access to individual files." Margin="0,8,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Margin="18,0,0,0">
                     <CheckBox x:Name="Protect" FontWeight="SemiBold" Margin="0,0,0,7" Content="Password protection" Checked="ProtectionChanged" Unchecked="ProtectionChanged"/>

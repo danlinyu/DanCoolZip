@@ -178,6 +178,7 @@ static partial class Program
             Registration();
             await Vault(temp.FullName);
             await Gallery(temp, Path.Combine(source, "Folder.png"));
+            await Workflows(temp, main);
         }
         finally
         {

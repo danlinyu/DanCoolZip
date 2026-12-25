@@ -1,10 +1,18 @@
 # DanCoolZip
 
-DanCoolZip is an ad-free archive manager for Windows x64. Drop an archive on the window to browse it. Drop files or folders to start a new archive.
+DanCoolZip is an ad-free archive manager for Windows x64. Drop an archive on the window to browse it. Drop files or folders on Home to create an archive. Drop them on an editable ZIP to add them. Hold Ctrl to start a new archive instead.
+
+See the [format and workflow comparison](COMPATIBILITY.md) before switching your default archive app.
 
 ## Get started
 
-Build the app with the .NET 10 SDK on Windows. Run these commands in PowerShell from the repository root.
+Use the .NET 10 SDK on Windows x64. For ZPAQ support, run the optional command below **before** the first build. It needs Python 3 and the Visual Studio C++ x64 build tools. It downloads the pinned [ZPAQ 7.15 release](https://mattmahoney.net/dc/zpaq.html), checks its SHA-256 digest, and compiles a separate reader with JIT disabled.
+
+```powershell
+python src/DanCoolZip.Zpaq/build.py
+```
+
+Build and start the app from the repository root in PowerShell.
 
 ```powershell
 dotnet build DanCoolZip.slnx -c Release
@@ -23,15 +31,19 @@ Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanC
 
 1. Keep the app in a permanent folder. Choose **Tools → Enable Explorer integration**.
 2. Right-click a file or folder and choose **DanCoolZip**. On Windows 11, use **Show more options** or press **Shift+F10**.
-3. Choose **Compress** for a single file or folder. For multiple items, select them together and choose **Send to → DanCoolZip**.
+3. Choose **Create ZIP here** or **Create 7z here** for one-click compression. Choose **Compress with DanCoolZip** to customize the archive. For multiple items, select them together and choose **Send to → DanCoolZip**.
 
-On an archive, the menu also offers **Open**, **Extract**, **Test** and **Scan**. ZIP files have a **Repair** command. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
+On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. ZIP files have a **Repair** command. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
 
 Registration applies only to your Windows account. To open a format by double-clicking, choose **Tools → Choose default apps** and select its extension in Windows Settings. To remove the commands, choose **Tools → Remove Explorer integration** before moving or deleting the app. The executable also accepts `--register` and `--unregister`.
 
 ## Create and split archives
 
-Choose ZIP, 7z or TAR. ZIP and 7z support password protection, compression levels and a thread limit of 1 to 64. Auto leaves the choice to the compression engine. The codec, workload and hardware determine how many threads run. Encrypted 7z archives also hide file names.
+Choose ZIP, 7z, ZIPX, self-extracting EXE, TAR, TGZ, TBZ2, TXZ, LZH, ISO, GZ, XZ or BZ2. The last three take a single file. Select **Solid compression** for 7z or EXE to compress files together. Clear it for independent access.
+
+Fast ZIP with automatic threads and no password samples the first 64 KiB of each file of at least 256 KiB. It stores the file if the sample does not shrink. This mode can read files that another program shares for reading. Close editors before archiving important work.
+
+ZIP and 7z support password protection, compression levels and a thread limit of 1 to 64. Auto leaves the choice to the compression engine. The codec, workload and hardware determine how many threads run. Encrypted 7z archives also hide file names.
 
 For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset. For example, enter `25` for parts of at most 25 MiB. Copy all the parts together. Open `name.zip.001` or `name.7z.001` to browse, test or extract the set. Use **None** to create a single file.
 
@@ -39,6 +51,16 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - To open a WinZip-style set with `.z01`, `.z02` and `.zip` files, open the final `.zip` or the first `.z01`. Split archives are read-only.
 - Use distinct top-level names. DanCoolZip rejects links, conflicting paths and names that Windows cannot store.
 - Combining inputs from different locations may temporarily copy unencrypted files into the Windows temp folder. Native compression and testing may finish a call before cancellation takes effect.
+
+## Work with archives
+
+- **Batch operations** tests, scans or extracts multiple archives. Drag files into the list. Hover over a filename or result for the full path.
+- **Tools → Extract here (smart)** extracts a single top-level file directly. Existing files stay intact. To use smart mode by default, choose **Tools → Settings**.
+- **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. Encrypted inputs require manual extraction and a new protected archive.
+- Right-click a ZIP member to rename it, replace it, edit text or save a working copy for an external editor. After saving, confirm replacement in DanCoolZip. The working copy stays in your chosen folder.
+- Under **Tools → Settings**, enable ZIP backups to keep a dated `.bak` beside the original. The same window controls the default format, threads, color, history and preferences import or export. Preferences exclude passwords.
+- Use **Tools → Filename encoding** to reopen an old ZIP with a different code page. **Tools → Archive information** shows details and available comments.
+- Double-click a nested archive to open a read-only copy. Drag files to Explorer or copy and paste them before closing the window. These operations and compressed TAR browsing can use temporary disk space.
 
 ## Browse, scan and repair
 
@@ -58,6 +80,11 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 
 | Action | Keys |
 | --- | --- |
+| Batch operations | Ctrl+B |
+| Archive information | Alt+Enter |
+| Copy files or copy a path | Ctrl+Shift+C or Ctrl+C |
+| Rename or edit text | F2 or F4 |
+| New folder in ZIP | Ctrl+Shift+N |
 | Open or create | Ctrl+O or Ctrl+N |
 | Find a file or folder | Ctrl+F |
 | Extract selection, or all if nothing is selected | Ctrl+E |
@@ -69,6 +96,25 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 | Add or delete in a ZIP | Insert or Delete |
 | Return home | Ctrl+W |
 | List all shortcuts | F1 |
+
+## Run without a window
+
+Use `--cli` for scripts. In PowerShell, pipe output to `Out-Host` to wait for this Windows desktop executable. Supply an existing destination folder for extraction. For split archives, specify the part size in bytes.
+
+```powershell
+$app = ".\DanCoolZip.exe"
+& $app --cli create notes.zip "Field notes" | Out-Host
+& $app --cli list notes.zip | Out-Host
+& $app --cli test notes.zip | Out-Host
+& $app --cli scan notes.zip | Out-Host
+& $app --cli extract notes.zip . | Out-Host
+& $app --cli smart notes.zip . | Out-Host
+& $app --cli convert notes.zip notes.tar.gz | Out-Host
+& $app --cli split notes.7z 26214400 "Field notes" | Out-Host
+& $app --cli repair damaged.zip recovered.zip | Out-Host
+```
+
+Exit code 0 means success, 1 means failure, 2 means invalid usage and 3 means a blocked scan or skipped recovery records. Use the desktop dialogs for passwords. The commands `--batch-test`, `--batch-scan` and `--batch-extract` open a batch window with the supplied paths.
 
 ## Verify changes
 

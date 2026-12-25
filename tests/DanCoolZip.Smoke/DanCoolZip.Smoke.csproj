@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.IO.Compression.UseStrictValidation" Value="true" />
     <ProjectReference Include="../../src/DanCoolZip/DanCoolZip.csproj" />
   </ItemGroup>
 </Project>

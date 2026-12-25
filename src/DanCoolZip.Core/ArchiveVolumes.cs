@@ -29,7 +29,8 @@ public static partial class ArchiveEngine
         return parts;
     }
 
-    private static SharpSevenZipExtractor Reader(ArchiveIndex archive, string? password) =>
+    private static SharpSevenZipExtractor? Reader(ArchiveIndex archive, string? password) =>
+        archive.IsStream ? null : archive.Container != null ? ContainerReader(archive.Container) :
         archive.Numbered ? VolumeReader(archive.Parts, password) : Reader(archive.FilePath, password);
 
     private static SharpSevenZipExtractor VolumeReader(FileInfo[] parts, string? password)
@@ -41,7 +42,7 @@ public static partial class ArchiveEngine
 
     public static string CreateSplit(string destination, IReadOnlyList<string> inputs, ArchiveKind kind,
         PackingLevel level, long volumeBytes, string? password = null, IProgress<ArchiveProgress>? progress = null,
-        CancellationToken token = default, int? threads = null)
+        CancellationToken token = default, int? threads = null, bool? solid = null)
     {
         if (kind is not (ArchiveKind.Zip or ArchiveKind.SevenZip)) throw new ArgumentException("Split archives require ZIP or 7z.");
         string extension = kind == ArchiveKind.Zip ? ".zip" : ".7z";
@@ -63,7 +64,7 @@ public static partial class ArchiveEngine
         string whole = stage + ".archive";
         try
         {
-            Create(whole, inputs, kind, level, password, progress, token, threads);
+            Create(whole, inputs, kind, level, password, progress, token, threads, solid);
             progress?.Report(new("Writing split volumes", 0));
             Directory.CreateDirectory(stage);
             using (var input = File.OpenRead(whole))

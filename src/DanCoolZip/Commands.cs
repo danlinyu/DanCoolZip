@@ -82,6 +82,9 @@ public partial class MainWindow
     async Task NewAsync(string[] inputs)
     {
         var dialog = new CreateWindow(inputs) { Owner = this };
+        dialog.Format.SelectedIndex = (int)preferences.DefaultFormat;
+        if (preferences.Threads.HasValue && dialog.Threads.IsEnabled)
+            dialog.Threads.Text = preferences.Threads.Value.ToString();
         if (dialog.ShowDialog() != true) return;
         var paths = dialog.Inputs.ToArray();
         var destination = dialog.Destination;
@@ -89,13 +92,14 @@ public partial class MainWindow
         var level = dialog.Level;
         var volume = dialog.VolumeBytes;
         var threads = dialog.ThreadLimit;
+        var solid = dialog.SolidMode;
         await RunAsync("Creating archive", destination, dialog.Password, (key, progress, token) =>
         {
             string first = destination;
             if (volume > 0)
-                first = ArchiveEngine.CreateSplit(destination, paths, format, level, volume, key, progress, token, threads);
+                first = ArchiveEngine.CreateSplit(destination, paths, format, level, volume, key, progress, token, threads, solid);
             else
-                ArchiveEngine.Create(destination, paths, format, level, key, progress, token, threads);
+                ArchiveEngine.Create(destination, paths, format, level, key, progress, token, threads, solid);
             var created = new Browser(ArchiveEngine.Open(first, key));
             return () =>
             {
@@ -111,20 +115,20 @@ public partial class MainWindow
         var dialog = new OpenFolderDialog
         {
             Title = "Choose where to create the extracted folder",
-            InitialDirectory = Path.GetDirectoryName(browser.Archive.FilePath)
+            InitialDirectory = browser.ReadOnly ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : Path.GetDirectoryName(browser.Archive.FilePath)
         };
         if (dialog.ShowDialog(this) == true) await ExtractToAsync(dialog.FolderName);
     }
 
-    internal Task ExtractToAsync(string parent)
+    internal Task ExtractToAsync(string parent, bool? smart = null)
     {
         if (blocked) return Task.CompletedTask;
         var archive = browser!.Archive;
         var ids = Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
         return RunAsync("Extracting files", archive.FilePath, password, (key, progress, token) =>
         {
-            var result = ArchiveEngine.Extract(archive, ids, parent, key, progress, token);
-            return () => SetStatus("Extracted to " + result, result);
+            var result = ArchiveEngine.Extract(archive, ids, parent, key, progress, token, smart ?? preferences.SmartExtract);
+            return () => SetStatus("Extracted to " + result, Directory.Exists(result) ? result : parent);
         });
     }
 
@@ -164,7 +168,7 @@ public partial class MainWindow
         return RunAsync("Updating ZIP", archive.FilePath, null, (_, progress, token) =>
         {
             ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
-            var next = new Browser(ArchiveEngine.Open(archive.FilePath));
+            var next = new Browser(ArchiveEngine.Open(archive.FilePath, codePage: archive.CodePage));
             return () =>
             {
                 Display(next, null, folder);

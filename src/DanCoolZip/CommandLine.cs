@@ -1,0 +1,95 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using DanCoolZip.Core;
+
+namespace DanCoolZip;
+
+internal static class CommandLine
+{
+    [DllImport("kernel32.dll")]
+    private static extern bool AttachConsole(uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int kind);
+
+    internal static int Run(string[] args)
+    {
+        // A Windows desktop process has no console unless the caller redirected its streams.
+        if (GetStdHandle(-11) is 0 or -1) AttachConsole(uint.MaxValue);
+        try
+        {
+            if (args is ["create", var target, .. var sources] && sources.Length > 0)
+            {
+                ArchiveEngine.Create(target, sources, OutputFormat(target), PackingLevel.Normal);
+                Console.WriteLine(Path.GetFullPath(target));
+                return 0;
+            }
+            if (args is ["split", var output, var size, .. var inputs] && inputs.Length > 0 && long.TryParse(size, out long bytes))
+            {
+                Console.WriteLine(ArchiveEngine.CreateSplit(output, inputs, OutputFormat(output), PackingLevel.Normal, bytes));
+                return 0;
+            }
+            if (args is ["repair", var damaged, var recovered])
+            {
+                var result = ArchiveEngine.RepairZip(damaged, recovered);
+                Console.WriteLine($"{result.Recovered} recovered, {result.Skipped} skipped. {result.FilePath}");
+                return result.Skipped == 0 ? 0 : 3;
+            }
+            if (args is ["list" or "test" or "scan", _] or ["extract" or "smart" or "convert", _, _])
+            {
+                using var archive = ArchiveEngine.Open(args[1]);
+                switch (args[0])
+                {
+                    case "list":
+                        foreach (var item in archive.Items)
+                            Console.WriteLine($"{item.Size}\t{item.Path}{(item.IsFolder ? "/" : "")}");
+                        break;
+                    case "test":
+                        ArchiveEngine.Test(archive);
+                        Console.WriteLine("Archive test passed.");
+                        break;
+                    case "scan":
+                        var scan = ArchiveEngine.Scan(archive);
+                        if (scan.BlockedPath != null)
+                        {
+                            Console.Error.WriteLine("Blocked: " + scan.BlockedPath);
+                            return 3;
+                        }
+                        Console.WriteLine(scan.FilesScanned == 1 ? "1 file scanned." : $"{scan.FilesScanned} files scanned.");
+                        break;
+                    case "convert":
+                        ArchiveEngine.ConvertArchive(archive, args[2], OutputFormat(args[2]));
+                        Console.WriteLine(Path.GetFullPath(args[2]));
+                        break;
+                    default:
+                        Console.WriteLine(ArchiveEngine.Extract(archive, null, args[2], smart: args[0] == "smart"));
+                        break;
+                }
+                return 0;
+            }
+            Console.Error.WriteLine("""
+                DanCoolZip --cli list|test|scan ARCHIVE
+                DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
+                DanCoolZip --cli create OUTPUT INPUT...
+                DanCoolZip --cli split OUTPUT BYTES INPUT...
+                DanCoolZip --cli repair|convert ARCHIVE NEW_OUTPUT
+                """);
+            return args is ["help"] ? 0 : 2;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    internal static ArchiveKind OutputFormat(string path)
+    {
+        if (path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Tgz;
+        if (path.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Tbz2;
+        if (path.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Txz;
+        string suffix = Path.GetExtension(path);
+        int index = Array.FindIndex(ArchiveFormats.Suffixes, ext => ext.Equals(suffix, StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? throw new ArgumentException("Unknown output format. Choose a supported extension.") : (ArchiveKind)index;
+    }
+}

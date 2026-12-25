@@ -15,7 +15,7 @@ public static partial class ArchiveEngine
         using var guard = File.OpenRead(archive.FilePath);
         EnsureUnchanged(archive);
         using var reader = Reader(archive, password);
-        CheckHeader(reader);
+        if (reader != null) CheckHeader(reader);
         using var scanner = new WindowsScanner();
         var entries = archive.Items.Where(i => !i.IsFolder && i.Size > 0).ToList();
         int count = 0;
@@ -24,7 +24,7 @@ public static partial class ArchiveEngine
             token.ThrowIfCancellationRequested();
             progress?.Report(new(item.Path, (int)(count * 100L / entries.Count)));
             scanner.Begin(item.Path);
-            ReadEntry(reader, item, scanner, token);
+            ReadEntry(archive, password, reader, item, scanner, token);
             scanner.Flush();
             count++;
             if (scanner.Detection is int result) return new(count, item.Path, IsPolicyBlock(result));
