@@ -11,7 +11,7 @@ namespace DanCoolZip.Core;
 public static partial class ArchiveEngine
 {
     // A PEA volume ends with its own tag, which can interrupt any field of the logical stream.
-    private static void ReadPea(VolumeStream input, ZipArchive zip, CancellationToken token)
+    private static void ReadPea(VolumeStream input, ZipArchive zip, CancellationToken token, string? password = null, string? keyFile = null)
     {
         byte[] header = new byte[20];
         input.ReadExactly(header.AsSpan(0, 4));
@@ -54,104 +54,133 @@ public static partial class ArchiveEngine
         if (header[4] != 0 || header[7] > 1 || header[8] >= 128 || !header.AsSpan(10, 6).SequenceEqual("\0\0POD\0"u8) ||
             header[16] > 3 || header[17] != 0)
             throw new NotSupportedException("Expected a little-endian PEA 1.x archive using stored data or PCOMPRESS.");
-        using var stream = new PeaChecksum(header[18]);
-        using var item = new PeaChecksum(header[19]);
-        stream.Add(header);
-
-        void Read(Span<byte> buffer, bool member = false)
+        bool encrypted = header[18] is >= 48 and <= 51 or >= 65 and <= 76;
+        byte[]? plain = null;
+        int plainPosition = 0;
+        if (encrypted)
         {
-            ReadPayload(buffer);
-            stream.Add(buffer);
-            if (member) item.Add(buffer);
+            if (password == null) throw new PasswordRequiredException("This PEA archive requires a password.");
+            long payloadLength = input.Length - 20 - (long)volume.TagSize * (input.Offsets.Length - 1);
+            if (payloadLength < 0 || payloadLength > 128 * 1024 * 1024)
+                throw new NotSupportedException("This encrypted PEA archive exceeds the supported size.");
+            byte[] payload = new byte[(int)payloadLength];
+            ReadPayload(payload);
+            FinishVolume();
+            plain = DecryptPea(header, payload, password, keyFile, token);
         }
+        try
+        {
+            using var stream = new PeaChecksum(encrypted ? (byte)0 : header[18]);
+            using var item = new PeaChecksum(header[19]);
+            stream.Add(header);
 
-        void CheckTag(PeaChecksum checksum, bool member)
-        {
-            byte[] expected = checksum.GetHashAndReset();
-            Span<byte> stored = stackalloc byte[expected.Length];
-            if (member) Read(stored);
-            else ReadPayload(stored);
-            if (!stored.SequenceEqual(expected)) throw new InvalidDataException("PEA checksum mismatch.");
-        }
+            void Read(Span<byte> buffer, bool member = false)
+            {
+                if (plain != null)
+                {
+                    if (buffer.Length > plain.Length - plainPosition) throw new InvalidDataException("Incomplete PEA data.");
+                    plain.AsSpan(plainPosition, buffer.Length).CopyTo(buffer);
+                    plainPosition += buffer.Length;
+                }
+                else ReadPayload(buffer);
+                stream.Add(buffer);
+                if (member) item.Add(buffer);
+            }
 
-        Span<byte> field = stackalloc byte[8];
-        int block = 131072;
-        bool compressed = header[16] != 0;
-        if (compressed)
-        {
-            Read(field[..4]);
-            block = BinaryPrimitives.ReadInt32LittleEndian(field);
-            if (block is < 1 or > 16777216) throw new InvalidDataException("Invalid PEA block size.");
-        }
-        byte[] raw = new byte[block], packed = new byte[block];
-        var utf8 = new UTF8Encoding(false, true);
-        while (true)
-        {
-            Read(field[..2]);
-            int length = BinaryPrimitives.ReadUInt16LittleEndian(field);
-            if (length == 0)
+            void CheckTag(PeaChecksum checksum, bool member)
+            {
+                byte[] expected = checksum.GetHashAndReset();
+                Span<byte> stored = stackalloc byte[expected.Length];
+                if (member) Read(stored);
+                else ReadPayload(stored);
+                if (!stored.SequenceEqual(expected)) throw new InvalidDataException("PEA checksum mismatch.");
+            }
+
+            Span<byte> field = stackalloc byte[8];
+            int block = 131072;
+            bool compressed = header[16] != 0;
+            if (compressed)
             {
                 Read(field[..4]);
-                if (!field[..4].SequenceEqual("EOA\0"u8)) throw new InvalidDataException("Invalid PEA end marker.");
-                break;
+                block = BinaryPrimitives.ReadInt32LittleEndian(field);
+                if (block is < 1 or > 16777216) throw new InvalidDataException("Invalid PEA block size.");
             }
-
-            item.Add(field[..2]);
-            var encoded = new byte[length];
-            Read(encoded, true);
-            var path = utf8.GetString(encoded).Replace('\\', '/');
-            bool directory = path.EndsWith('/');
-            if (path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1..3] == ":/") path = path[3..];
-            else if (path.StartsWith('/')) path = path[1..];
-            var name = SafeName(path);
-            Read(field, true);
-            uint attributes = BinaryPrimitives.ReadUInt32LittleEndian(field[4..]);
-            if ((attributes & (uint)FileAttributes.ReparsePoint) != 0 || ((attributes & 16) != 0) != directory)
-                throw new InvalidDataException("Unsupported PEA attributes.");
-            var entry = zip.CreateEntry(name + (directory ? "/" : ""), CompressionLevel.NoCompression);
-            if (!directory)
+            byte[] raw = new byte[block], packed = new byte[block];
+            var utf8 = new UTF8Encoding(false, true);
+            while (true)
             {
-                Read(field, true);
-                long size = BinaryPrimitives.ReadInt64LittleEndian(field);
-                if (size < 0) throw new InvalidDataException("Invalid PEA file size.");
-                using var target = entry.Open();
-                int last = 0;
-                while (size > 0)
+                Read(field[..2]);
+                int length = BinaryPrimitives.ReadUInt16LittleEndian(field);
+                if (length == 0)
                 {
-                    last = (int)Math.Min(size, block);
-                    if (compressed)
+                    Read(field[..4]);
+                    if (!field[..4].SequenceEqual("EOA\0"u8)) throw new InvalidDataException("Invalid PEA end marker.");
+                    break;
+                }
+
+                item.Add(field[..2]);
+                var encoded = new byte[length];
+                Read(encoded, true);
+                var path = utf8.GetString(encoded).Replace('\\', '/');
+                bool directory = path.EndsWith('/');
+                if (path.Length > 2 && char.IsAsciiLetter(path[0]) && path[1..3] == ":/") path = path[3..];
+                else if (path.StartsWith('/')) path = path[1..];
+                var name = SafeName(path);
+                Read(field, true);
+                uint attributes = BinaryPrimitives.ReadUInt32LittleEndian(field[4..]);
+                if ((attributes & (uint)FileAttributes.ReparsePoint) != 0 || ((attributes & 16) != 0) != directory)
+                    throw new InvalidDataException("Unsupported PEA attributes.");
+                var entry = zip.CreateEntry(name + (directory ? "/" : ""), CompressionLevel.NoCompression);
+                if (!directory)
+                {
+                    Read(field, true);
+                    long size = BinaryPrimitives.ReadInt64LittleEndian(field);
+                    if (size < 0) throw new InvalidDataException("Invalid PEA file size.");
+                    using var target = entry.Open();
+                    int last = 0;
+                    while (size > 0)
+                    {
+                        last = (int)Math.Min(size, block);
+                        if (compressed)
+                        {
+                            Read(field[..4], true);
+                            int count = BinaryPrimitives.ReadInt32LittleEndian(field);
+                            if (count <= 0 || count > last) throw new InvalidDataException("Invalid PCOMPRESS size.");
+                            if (count == last) Read(raw.AsSpan(0, last));
+                            else
+                            {
+                                Read(packed.AsSpan(0, count));
+                                using var part = new MemoryStream(packed, 0, count, false);
+                                using var data = new ZLibStream(part, CompressionMode.Decompress);
+                                data.ReadExactly(raw, 0, last);
+                                if (data.ReadByte() != -1) throw new InvalidDataException("PEA block exceeds the declared size.");
+                            }
+                        }
+                        else Read(raw.AsSpan(0, last));
+                        item.Add(raw.AsSpan(0, last));
+                        target.Write(raw, 0, last);
+                        size -= last;
+                    }
+                    if (compressed && last != 0)
                     {
                         Read(field[..4], true);
-                        int count = BinaryPrimitives.ReadInt32LittleEndian(field);
-                        if (count <= 0 || count > last) throw new InvalidDataException("Invalid PCOMPRESS size.");
-                        if (count == last) Read(raw.AsSpan(0, last));
-                        else
-                        {
-                            Read(packed.AsSpan(0, count));
-                            using var part = new MemoryStream(packed, 0, count, false);
-                            using var data = new ZLibStream(part, CompressionMode.Decompress);
-                            data.ReadExactly(raw, 0, last);
-                            if (data.ReadByte() != -1) throw new InvalidDataException("PEA block exceeds the declared size.");
-                        }
+                        if (BinaryPrimitives.ReadInt32LittleEndian(field) != last)
+                            throw new InvalidDataException("Incorrect PEA final block length.");
                     }
-                    else Read(raw.AsSpan(0, last));
-                    item.Add(raw.AsSpan(0, last));
-                    target.Write(raw, 0, last);
-                    size -= last;
                 }
-                if (compressed && last != 0)
-                {
-                    Read(field[..4], true);
-                    if (BinaryPrimitives.ReadInt32LittleEndian(field) != last)
-                        throw new InvalidDataException("Incorrect PEA final block length.");
-                }
+                CheckTag(item, true);
             }
-            CheckTag(item, true);
+            CheckTag(stream, false);
+            if (plain != null)
+            {
+                if (plainPosition != plain.Length) throw new InvalidDataException("Unexpected PEA data.");
+                return;
+            }
+            if (disk != input.Offsets.Length - 1 || input.Length - input.Position != volume.TagSize)
+                throw new InvalidDataException("Unexpected PEA volume data.");
+            FinishVolume();
         }
-        CheckTag(stream, false);
-        if (disk != input.Offsets.Length - 1 || input.Length - input.Position != volume.TagSize)
-            throw new InvalidDataException("Unexpected PEA volume data.");
-        FinishVolume();
+        finally { if (plain != null) CryptographicOperations.ZeroMemory(plain); }
     }
 
     private sealed class PeaChecksum : IDisposable

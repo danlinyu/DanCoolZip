@@ -76,7 +76,8 @@ public static partial class ArchiveEngine
             throw new InvalidDataException($"Archive cannot be read in full ({reader.ErrorFlags}).");
     }
 
-    public static ArchiveIndex Open(string path, string? password = null, CancellationToken token = default, int? codePage = null)
+    public static ArchiveIndex Open(string path, string? password = null, CancellationToken token = default, int? codePage = null,
+        string? peaKeyFile = null)
     {
         token.ThrowIfCancellationRequested();
         var file = new FileInfo(FirstRarVolume(Path.GetFullPath(path), password));
@@ -90,9 +91,9 @@ public static partial class ArchiveEngine
         MemoryStream? unlocked = null;
         ProtectedImage? image = null;
         try { container = PrepareContainer(file, guard, codec, token, codePage); }
-        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh" or ".ace" or ".zpaq")
+        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh" or ".ace" or ".zpaq" or ".pea")
         {
-            unlocked = UnlockLegacy(file.FullName, password, token, codePage);
+            unlocked = UnlockLegacy(file.FullName, password, token, codePage, peaKeyFile);
         }
         catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".isz" or ".daa" or ".gbi")
         {

@@ -16,8 +16,9 @@ public partial class App : Application
         {
             try
             {
-                if (e.Args[0] == "--register") ExplorerIntegration.Install(Environment.ProcessPath!);
-                else ExplorerIntegration.Remove();
+                string? notice = e.Args[0] == "--register" ?
+                    ExplorerIntegration.Install(Environment.ProcessPath!) : ExplorerIntegration.Remove();
+                if (notice != null) Console.Error.WriteLine(notice);
                 Shutdown(0);
             }
             catch (Exception ex)

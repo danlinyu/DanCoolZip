@@ -6,7 +6,7 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 ## Get started
 
-Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. They require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
+Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds the optional Windows 11 menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
 The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for protected archives, solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The disc build verifies pinned [CompressionWorkbench](https://github.com/Hawkynt/CompressionWorkbench/tree/fe7920a7bc8f3940093d1d1d155700b2cb6ff450) sources. It links [Hawkynt.Compression.Core](https://www.nuget.org/packages/Hawkynt.Compression.Core/1.0.0.776). Keep the helper binaries, licenses and disc reader source bundle together. Rebuild the ACE and ZPAQ helpers when upgrading from 0.5.1. The current helpers read a supplied password from a private input pipe.
 
@@ -16,6 +16,7 @@ python src/DanCoolZip.Ace/build.py
 python src/DanCoolZip.Ace/build_filters.py
 python src/DanCoolZip.Egg/build.py
 python src/DanCoolZip.Disc/build.py
+python src/DanCoolZip.Shell/build.py
 ```
 
 Build and start the app from the repository root in PowerShell.
@@ -36,8 +37,12 @@ Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanC
 ## Use File Explorer
 
 1. Keep the app in a permanent folder. Choose **Tools → Enable Explorer integration**.
-2. Right-click a file or folder and choose **DanCoolZip**. On Windows 11, use **Show more options** or press **Shift+F10**.
+2. Right-click a file or folder and choose **DanCoolZip**. For the classic menu on Windows 11, use **Show more options** or press **Shift+F10**.
 3. Choose **Create ZIP here** or **Create 7z here** for one-click compression. Choose **Compress with DanCoolZip** to customize the archive. For multiple items, select them together and choose **Send to → DanCoolZip**.
+
+The optional [Windows 11 menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer) adds a DanCoolZip submenu for files and folders. Select several archives to test, scan, extract or convert them together. Select a mix of files and folders to compress them.
+
+The personal build registers an [unsigned development package](https://learn.microsoft.com/en-us/windows/apps/develop/testing/loose-file-registration) from a local folder when Developer Mode is already enabled. It leaves Windows security settings and your menu preference unchanged. If the extension is unavailable, the classic submenu still works.
 
 To name archives automatically, choose **Tools → Settings → Custom archive filename**. Then right-click a file or folder and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the source name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time. Existing files keep their names. DanCoolZip numbers new copies.
 
@@ -81,6 +86,7 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 
 ## Browse, scan and repair
 
+- For encrypted PEA, open the archive and enter its password. If the creator also used a key file, click **Choose optional PEA key file** and select the original file. The key file is used for this open operation only. Use the desktop window for key-file archives.
 - For a split PEA archive, keep the six-digit volumes together. Open any part, such as `photos.000002.pea`. DanCoolZip starts at the first part and verifies the checksums that PeaZip recorded.
 
 - Open **BlakHole (.bh)** archives directly. Stored, Deflate and BZip2 entries passed tests on original PowerArchiver archives. Enter a known password for protected entries. Use **Tools → Inspect BH methods** to count each compression method across selected archives without unpacking them. This reads headers only. Use **Test** to check contents. Methods 1 and 3 remain experimental. [See the interoperability results](COMPATIBILITY.md#blakhole-interoperability).

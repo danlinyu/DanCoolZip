@@ -13,18 +13,22 @@ internal static class ExplorerIntegration
     private const string Classes = @"Software\Classes\";
     private static string[] Extensions => ArchiveFormats.Extensions;
 
-    internal static void Install(string exePath)
+    internal static string? Install(string exePath)
     {
         Install(Registry.CurrentUser, exePath);
         SendToShortcut(exePath);
+        string? notice = NativeExplorer.Update(exePath);
         NotifyAssociationsChanged();
+        return notice;
     }
 
-    internal static void Remove()
+    internal static string? Remove()
     {
         Remove(Registry.CurrentUser);
         SendToShortcut(null);
+        string? notice = NativeExplorer.Update(null);
         NotifyAssociationsChanged();
+        return notice;
     }
 
     internal static bool IsInstalled(string exePath) => IsInstalled(Registry.CurrentUser, exePath);

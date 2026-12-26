@@ -10,7 +10,7 @@ namespace DanCoolZip;
 public partial class MainWindow
 {
     async Task RunAsync(string title, string path, string? key,
-        Func<string?, IProgress<ArchiveProgress>, CancellationToken, Action> perform)
+        Func<string?, IProgress<ArchiveProgress>, CancellationToken, Action> perform, Action<string?>? selectPeaKey = null)
     {
         if (job != null) return;
         preview?.Cancel();
@@ -47,7 +47,7 @@ public partial class MainWindow
                 catch (PasswordRequiredException)
                 {
                     active.Token.ThrowIfCancellationRequested();
-                    key = Dialogs.Password(this, path, key != null);
+                    key = Dialogs.Password(this, path, key != null, selectPeaKey);
                     if (key == null) break;
                 }
             }

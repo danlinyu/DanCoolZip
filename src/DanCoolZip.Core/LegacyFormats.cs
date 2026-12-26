@@ -5,7 +5,7 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    private static MemoryStream UnlockLegacy(string path, string password, CancellationToken token, int? codePage)
+    private static MemoryStream UnlockLegacy(string path, string password, CancellationToken token, int? codePage, string? peaKeyFile)
     {
         // Avoid plaintext files on disk while browsing a protected legacy archive.
         var memory = new MemoryStream();
@@ -21,6 +21,11 @@ public static partial class ArchiveEngine
                 }
                 else if (Path.GetExtension(path).Equals(".ace", StringComparison.OrdinalIgnoreCase))
                     ReadProtectedAce(path, zip, token, codePage, password);
+                else if (Path.GetExtension(path).Equals(".pea", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var input = new VolumeStream(DiscoverParts(path));
+                    ReadPea(input, zip, token, password, peaKeyFile);
+                }
                 else if (Path.GetExtension(path).Equals(".zpaq", StringComparison.OrdinalIgnoreCase))
                     ReadZpaq(path, zip, token, password: password);
                 else ReadEggHelper(path, zip, token, password);

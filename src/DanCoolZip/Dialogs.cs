@@ -23,7 +23,7 @@ internal static class Dialogs
         };
     }
 
-    public static string? Password(Window owner, string path, bool retry)
+    public static string? Password(Window owner, string path, bool retry, Action<string?>? selectPeaKey = null)
     {
         var panel = new StackPanel();
         var window = Dialog(owner, "Unlock archive", panel);
@@ -42,6 +42,29 @@ internal static class Dialogs
         });
         var entry = new PasswordBox();
         panel.Children.Add(entry);
+        string? keyFile = null;
+        if (selectPeaKey != null)
+        {
+            var choose = new Button { Content = "Choose optional PEA key file…", Margin = new Thickness(0, 10, 0, 0) };
+            choose.Click += (_, _) =>
+            {
+                if (keyFile == null)
+                {
+                    var picker = new Microsoft.Win32.OpenFileDialog { Title = "Select the original PEA key file" };
+                    if (picker.ShowDialog(window) != true) return;
+                    keyFile = picker.FileName;
+                    choose.Content = "Remove key file";
+                    choose.ToolTip = Path.GetFileName(keyFile);
+                }
+                else
+                {
+                    keyFile = null;
+                    choose.Content = "Choose optional PEA key file…";
+                    choose.ToolTip = null;
+                }
+            };
+            panel.Children.Add(choose);
+        }
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -60,7 +83,9 @@ internal static class Dialogs
         buttons.Children.Add(submit);
         panel.Children.Add(buttons);
         window.Loaded += (_, _) => entry.Focus();
-        return window.ShowDialog() == true ? entry.Password : null;
+        if (window.ShowDialog() != true) return null;
+        selectPeaKey?.Invoke(keyFile);
+        return entry.Password;
     }
 
     public static string? Master(Window owner, bool set, bool canRemove)

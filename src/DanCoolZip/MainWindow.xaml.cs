@@ -166,9 +166,13 @@ public partial class MainWindow : Window
             PrepareView(ArchiveEngine.OpenZpaqParts(parts, token, key), key, progress, token,
                 $"Showing the latest files from {parts.Length} selected volumes. Check that you included the last update."));
 
-    internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null) =>
-        RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
-            PrepareView(ArchiveEngine.Open(file, key, token, codePage), key, progress, token));
+    internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null)
+    {
+        string? keyFile = null;
+        return RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
+            PrepareView(ArchiveEngine.Open(file, key, token, codePage, keyFile), key, progress, token),
+            file.EndsWith(".pea", StringComparison.OrdinalIgnoreCase) ? path => keyFile = path : null);
+    }
 
     Action PrepareView(ArchiveIndex archive, string? key, IProgress<ArchiveProgress> progress,
         CancellationToken token, string? notice = null, string? resultFolder = null)

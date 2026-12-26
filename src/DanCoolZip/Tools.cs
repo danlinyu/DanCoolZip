@@ -91,7 +91,7 @@ public partial class MainWindow
         catch (Exception ex) { ExplorerItem.IsEnabled = false; ExplorerItem.ToolTip = ex.Message; }
     }
 
-    private void ExplorerClick(object sender, RoutedEventArgs e)
+    private async void ExplorerClick(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -101,10 +101,12 @@ public partial class MainWindow
                 ? "Remove DanCoolZip from the Explorer menu and the list of default apps for this Windows account?"
                 : $"Add DanCoolZip to the Explorer menu and the list of default apps for this Windows account? Keep this copy in place.\n\n{path}";
             if (MessageBox.Show(this, message, "Explorer integration", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            if (remove) ExplorerIntegration.Remove();
-            else ExplorerIntegration.Install(path);
+            ExplorerItem.IsEnabled = false;
+            string? notice = await Task.Run(() => remove ? ExplorerIntegration.Remove() : ExplorerIntegration.Install(path));
+            if (notice != null) MessageBox.Show(this, notice, "Explorer integration");
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Explorer integration"); }
+        finally { ExplorerItem.IsEnabled = true; }
     }
 
     private void DefaultsClick(object sender, RoutedEventArgs e)

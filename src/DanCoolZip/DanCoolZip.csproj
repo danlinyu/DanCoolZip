@@ -6,7 +6,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.9.0</Version>
+    <Version>0.10.0</Version>
     <ApplicationIcon>DanCoolZip.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
@@ -15,6 +15,10 @@
     <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.2" GeneratePathProperty="true" />
     <None Include="$(PkgMagick_NET-Q8-x64)/Notice.txt" Link="licenses/Magick.NET.txt" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../DanCoolZip.Core/DanCoolZip.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('../DanCoolZip.Shell/bin/DanCoolZip.Shell.dll')">
+    <None Include="../DanCoolZip.Shell/AppxManifest.xml;../DanCoolZip.Shell/bin/DanCoolZip.Shell.dll;../DanCoolZip.Shell/bin/DanCoolZip.png"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="MatchWpfPenLibraryCase" AfterTargets="Publish"
           Condition="Exists('$(PublishDir)PenImc_cor3.dll')">
