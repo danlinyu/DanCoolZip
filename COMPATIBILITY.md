@@ -1,4 +1,4 @@
-# DanCoolZip 0.9.0 compatibility
+# DanCoolZip compatibility
 
 DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows format list](https://en.bandisoft.com/bandizip/), [edition table](https://en.bandisoft.com/bandizip/help/edition-comparison/) and [Windows help](https://en.bandisoft.com/bandizip/help/). Keep another reader for unsupported variants. For BlakHole, the table distinguishes producer samples from generated tests.
 
@@ -81,6 +81,8 @@ The [ACE samples](https://github.com/Hawkynt/CompressionWorkbench/blob/fe7920a7b
 A damaged ZPAQ backup can also trigger a password prompt. If your password fails, check the volume sequence and the original backup. The version picker reads and validates the journal before showing earlier files.
 
 ## Daily workflows and paid features
+
+If Windows always opens the classic right-click menu, DanCoolZip shows one submenu for a single item. The native extension handles multiple selections. All ten native command checks passed. **Create ZIP here** preserved the test file's name and contents. The classic menu was active during testing, so we could not inspect the modern menu visually.
 
 | Task | DanCoolZip behavior | Remaining differences |
 | --- | --- | --- |
