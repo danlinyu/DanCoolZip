@@ -33,6 +33,31 @@ public sealed class BhTests : IDisposable
     }
 
     [Fact]
+    public void PaclConsecutiveRepeatsMustMatchEveryByte()
+    {
+        var path = Path.Combine(root.FullName, "repeated.bh");
+        var record = Record("file.txt"u8.ToArray(), 8);
+        File.WriteAllBytes(path, [.. record, .. record]);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+        new byte[] { 0x25, 3, 0x32, 4 }.CopyTo(record, 6);
+        byte[] input = [.. record, .. record, .. record];
+        File.WriteAllBytes(path, input);
+        using (var archive = ArchiveEngine.Open(path))
+        {
+            var item = Assert.Single(archive.Items);
+            Assert.Equal("123456789"u8.ToArray(), ArchiveEngine.Preview(archive, item.Id));
+        }
+        Assert.Equal(3, ArchiveEngine.InspectBhMethods(path)[8]);
+        var result = ArchiveEngine.RepairToZip(path, Path.Combine(root.FullName, "only-once.zip"));
+        Assert.Equal((1, 2), (result.Recovered, result.Skipped));
+        input[^1] ^= 1;
+        File.WriteAllBytes(path, input);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+        File.WriteAllBytes(path, [.. record, .. Record([65]), .. record]);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+    }
+
+    [Fact]
     public void InspectionCountsFileHeadersWithoutDecodingTheirPayload()
     {
         var path = Path.Combine(root.FullName, "headers.bh");
@@ -135,6 +160,7 @@ public sealed class BhTests : IDisposable
             var item = Assert.Single(archive.Items);
             Assert.Equal(filZip ? "bhtest/small.txt" : "small.txt", item.Path);
             Assert.Equal(filZip, archive.MissingBhChecksums);
+            Assert.Equal(!filZip, ArchiveEngine.CanRepack(archive));
             Assert.False(item.Encrypted);
             Assert.Equal(SmallInput(), ArchiveEngine.Preview(archive, item.Id));
             ArchiveEngine.Test(archive);

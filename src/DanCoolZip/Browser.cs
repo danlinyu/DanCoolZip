@@ -165,6 +165,16 @@ internal sealed class RecentArchives
             Paths.Insert(0, path);
             if (Paths.Count > 10) Paths.RemoveAt(10);
         }
+        Save();
+    }
+
+    public void Forget(string path)
+    {
+        if (Paths.RemoveAll(p => p.Equals(path, StringComparison.OrdinalIgnoreCase)) != 0) Save();
+    }
+
+    private void Save()
+    {
         if (location.Length == 0) return;
         Directory.CreateDirectory(Path.GetDirectoryName(location)!);
         File.WriteAllText(location, JsonSerializer.Serialize(Paths));

@@ -69,6 +69,7 @@ static partial class Program
 
     static async Task Exercise()
     {
+        CustomNameChecks();
         var temp = Directory.CreateTempSubdirectory("dcz-smoke-");
         var main = new MainWindow(false);
         try
@@ -145,6 +146,15 @@ static partial class Program
             var extracted = Directory.GetFiles(selected, "*", SearchOption.AllDirectories);
             Check(extracted.Length == 1 && File.ReadAllBytes(extracted[0]).SequenceEqual(
                 File.ReadAllBytes(Path.Combine(source, "Tables", "Stations.csv"))), "Extract selected bytes only");
+            var all = Directory.CreateDirectory(Path.Combine(temp.FullName, "all"));
+            bool offered = false;
+            await main.ExtractToAsync(all.FullName, afterExtractAll: archive =>
+            {
+                offered = MainWindow.CanRecycle(archive);
+                Check(Directory.GetFiles(all.FullName, "*", SearchOption.AllDirectories).Length ==
+                    Directory.GetFiles(source, "*", SearchOption.AllDirectories).Length, "Recycle offer follows a full extraction despite selection");
+            });
+            Check(offered && File.Exists(path), "Declining the recycle offer keeps the archive");
             await main.TestAsync();
             Check(main.Status.Text.Contains("passed"), "Integrity status");
             main.Width = main.MinWidth;

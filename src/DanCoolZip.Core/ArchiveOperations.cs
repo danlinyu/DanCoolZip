@@ -49,6 +49,12 @@ public static partial class ArchiveEngine
         return path;
     }
 
+    public static void ValidateFileName(string name)
+    {
+        if (name.Length > 255 || name.Contains('/') || SafeName(name) != name)
+            throw new InvalidDataException("Enter a single Windows filename.");
+    }
+
     private static bool IsDevice(string segment)
     {
         string stem = segment.Split('.')[0].TrimEnd().ToUpperInvariant();
@@ -73,11 +79,12 @@ public static partial class ArchiveEngine
     public static ArchiveIndex Open(string path, string? password = null, CancellationToken token = default, int? codePage = null)
     {
         token.ThrowIfCancellationRequested();
-        var file = new FileInfo(path);
+        var file = new FileInfo(FirstRarVolume(Path.GetFullPath(path), password));
         var parts = DiscoverParts(file.FullName);
         file = parts[0];
         using var guard = new VolumeStream(parts);
         var (codec, tar) = StreamFormat(file.FullName);
+        if (codec == "BZ2" && LegacyBzip.Matches(guard)) codec = "BZ";
         if (codec != "" && !tar) return OpenStreamFile(file, codec, password, token);
         FileStream? container = null;
         MemoryStream? unlocked = null;
@@ -135,6 +142,12 @@ public static partial class ArchiveEngine
                 var volumes = reader.VolumeFileNames.Where(path => !path.Equals(file.FullName, StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).Select(path => new FileInfo(path));
                 parts = [file, .. volumes];
+                if (reader.Format is InArchiveFormat.Rar or InArchiveFormat.Rar4 &&
+                    reader.ArchiveProperties.Any(p => p.Name == "IsVolume" && p.Value is true))
+                {
+                    if (!CheckRarVolumes(parts.Select(p => p.FullName)) && !reader.Check())
+                        throw new InvalidDataException("RAR volumes could not be checked in full.");
+                }
             }
             var archive = new ArchiveIndex(file, format, items, parts)
             {

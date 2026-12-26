@@ -47,6 +47,8 @@ public sealed class ZipRepairTests : IDisposable
         Assert.Equal(original, File.ReadAllBytes(source)); Assert.Equal("existing", File.ReadAllText(Output));
     }
     [Theory]
+    [InlineData(1, "3164cca051c3c60d1c3900")] // Shrink, nine literal codes
+    [InlineData(9, "33343236313533b7b00400")] // Deflate64, literal block
     [InlineData(12, "425a6839314159265359fc89191800000008003fe02000220d0c0832621e0def29c177245385090fc8919180")]
     [InlineData(14, "090405005d0000800000188c82b6c411345c4ee7107de0fffd148000")] // Python ZIP_LZMA
     [InlineData(93, "28b52ffd2009490000313233343536373839")]
@@ -71,7 +73,7 @@ public sealed class ZipRepairTests : IDisposable
                 w.Write((ushort)0);
                 w.Write(System.Text.Encoding.ASCII.GetBytes(name));
                 var payload = compressed.ToArray();
-                if (name == "bad") payload[method == 14 ? 2 : 0] ^= 1;
+                if (name == "bad") payload[method is 9 or 14 ? 2 : 0] ^= 1;
                 w.Write(payload);
             }
         }

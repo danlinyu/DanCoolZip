@@ -75,12 +75,17 @@ public static partial class ArchiveEngine
                         81920, FileOptions.DeleteOnClose);
                     try
                     {
-                        input.Position = dataStart;
-                        using var bounded = new RepairInput(input, compressed);
+                        // The old ZIP codecs need the flags in the local header, especially Implode.
+                        bool legacy = method is >= 1 and <= 6;
+                        input.Position = legacy ? start : dataStart;
+                        using var bounded = new RepairInput(input, dataStart + compressed - input.Position);
+                        using var record = legacy ? SharpCompress.Readers.Zip.ZipReader.OpenReader(bounded) : null;
                         using Stream decoded = method switch
                         {
                             0 => bounded,
+                            >= 1 and <= 6 when record!.MoveToNextEntry() => record.OpenEntryStream(),
                             8 => new DeflateStream(bounded, CompressionMode.Decompress),
+                            9 => new SharpCompress.Providers.Default.Deflate64CompressionProvider().CreateDecompressStream(bounded),
                             12 => SharpCompress.Compressors.BZip2.BZip2Stream.Create(bounded, SharpCompress.Compressors.CompressionMode.Decompress, true),
                             14 => ZipLzma(bounded, size),
                             93 => new ZstdSharp.DecompressionStream(bounded, checkEndOfStream: true),
@@ -237,7 +242,10 @@ public static partial class ArchiveEngine
 
         string? name = null;
         bool directory = false;
-        if ((flags & 1) == 0 && method is 0 or 8 or 12 or 14 or 93 or 95 && size >= 0)
+        // Shrink buffers both streams. Old codecs require sizes in the header.
+        bool legacy = method is >= 1 and <= 6 && (flags & 8) == 0 &&
+            (method != 1 || Math.Max(size, compressed) <= 64 * 1024 * 1024);
+        if ((flags & 1) == 0 && (legacy || method is 0 or 8 or 9 or 12 or 14 or 93 or 95) && size >= 0)
         {
             try
             {

@@ -1,4 +1,4 @@
-# DanCoolZip 0.7.0 compatibility
+# DanCoolZip 0.8.0 compatibility
 
 DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows format list](https://en.bandisoft.com/bandizip/), [edition table](https://en.bandisoft.com/bandizip/help/edition-comparison/) and [Windows help](https://en.bandisoft.com/bandizip/help/). Keep another reader for unsupported variants. For BlakHole, the table distinguishes producer samples from generated tests.
 
@@ -26,10 +26,10 @@ The table groups all 48 input labels from Bandisoft, counting TBZ/TBZ2 once. Eac
 | Input labels | Evidence and limits |
 | --- | --- |
 | 7Z, TAR, ZIP, ZIPX, SFX(EXE) | Round trips, integrity checks and byte comparisons. The SFX test used a 7z payload. ZIPX used XZ |
-| RAR, RAR5 | Two external RAR samples matched 7-Zip. Read-only. Other RAR methods, comments and multipart layouts need more testing |
+| RAR, RAR5 | Read-only. Verified first and later parts of RAR 2, 4 and 5 sets. Rejects missing volumes indicated by split records or end markers. Older sets can lack a marker after a complete file |
 | ARJ, CAB, DEB, WIM, XPI | External samples from ARJ, MakeCab, dpkg-deb, 7-Zip and a ZIP writer. Every DEB member matched ar |
 | Compound(MSI), NSIS | Read streams from a Windows Installer database and files from a generated NSIS package. No installation or execution |
-| GZ, XZ, BZ, BZ2, BR, LZ4, ZSTD | Single-stream tests. BZ uses the bzip2 decoder. Original bzip1 streams remain unverified |
+| GZ, XZ, BZ, BZ2, BR, LZ4, ZSTD | Single-stream tests. The original BZip and BZip2 readers use the file signature. Both BZip 0.15 and 0.21 sample pairs matched their reference outputs |
 | LZ, LZMA, Z | External lzip, standalone LZMA and Unix compress samples |
 | TBZ/TBZ2, TGZ, TLZ, TXZ | Extract the TAR tree in one step. Tests used bzip2, gzip, lzip and XZ respectively |
 | LHA, LZH | jLHA and DanCoolZip samples. Windows-incompatible link entries are rejected |
@@ -41,12 +41,16 @@ The table groups all 48 input labels from Bandisoft, counting TBZ/TBZ2 once. Eac
 | PMA | Stored PM0, PM1 and PM2 from PMARC. Level 0 with ASCII names and no extensions. A CP/M name with an empty extension loses its trailing dot on Windows |
 | ALZ, EGG | Tested 12 ALZ and 18 EGG archives, including split sets, empty files and non-English names. Built-in readers stream stored and Deflate data, plus EGG BZip2 and LZMA. The optional helper adds modified ALZ BZip2, AZO, solid EGG and split support. Eight more samples opened with known passwords. Protected views use up to 128 MiB of ZIP data. The helper times out after five minutes |
 | UU, UUE, XXE | Known text encodings with begin and end markers |
-| ASAR | Constructed Electron package with embedded files and SHA-256 checks. No links or external unpacked files |
+| ASAR | Verified [Electron’s mixed package](https://github.com/electron/asar/tree/41df55fdda06f4b9241e5486b9ebbea173908c2f/test/expected) with embedded files, an empty file and an external .asar.unpacked file. Checks sizes and available SHA-256 hashes. Rejects links and Windows junctions |
 | PEA | Eight PeaZip samples. Single-volume, little-endian PEA 1.x with stored or PCOMPRESS data. Supports no checksum, CRC-32, SHA-256 and SHA-512. No encrypted streams |
 | ZPAQ | The optional reader opens streaming archives and journal snapshots. Tests include three revisions across three volumes and two protected revisions in both single and split backups. Select every numbered volume. The reader cannot always detect a missing last part. No index-only restoration. Limits include 256 MiB per segment, 512 MiB for the declared model and five minutes per read. Protected scratch and ZIP data each have a 128 MiB limit |
 | BH | Original archives verified for Store, Deflate and BZip2. The same methods work with a supplied password on the tested PowerArchiver files. Protected views use up to 128 MiB. Methods 1 and 3 remain experimental |
 
+[BZip 0.15](https://sourceware.org/pub/bzip2/bzip-0.15.tar.gz) and [0.21](https://sourceware.org/pub/bzip2/bzip-0.21.tar.gz) include the same two compressed streams. Both decoded to the original bytes. The [SharpCompress samples](https://github.com/adamhathcock/sharpcompress/tree/6dc071ecdd5ad2ae9a5c562e64260a3d590ce66f/tests/TestArchives/Archives) supplied the three RAR sets and seven legacy ZIPs. Removing each ZIP central directory left 21 recoverable files. All 21 matched the original sizes and checksums.
+
 ### BlakHole interoperability
+
+The original [PACL 1.5](https://web.archive.org/web/20010509230116id_/http://www.powerarchiver.com/download/pacl15.exe), [PACL 2.0](https://web.archive.org/web/20010413222238id_/http://www.powerarchiver.com/download/pacl20.exe) and [PowerArchiver 6.11](https://web.archive.org/web/20010413121057id_/http://www.powerarchiver.com/download/powarc61.exe) produced 11 non-trial archives at the documented compression levels. Ten had distinct hashes. Their 28 records used Store (6) or Deflate (22). Each original reader and DanCoolZip restored both input files in all 11 runs. Two PACL 2.0 files repeated identical records. DanCoolZip accepts adjacent byte-for-byte repeats with the observed PACL header. It still rejects conflicting filenames.
 
 [PowerArchiver PACL 7 and 9 Beta 5](https://www.powerarchiver.com/download-powerarchiver/) each produced genuine method 12 files with `-cb`. Tests ran PACL 7 x86 and PACL 9 x86 and x64. DanCoolZip restored the original bytes in all 45 unprotected runs across 15 settings and all nine protected runs. The 45 runs produced 11 distinct archive hashes. The installed Bandizip 8.3.0.1 reader passed 42 of 45 unprotected runs. It reported CRC errors for all three BZip2 outputs. Python verified the six BZip2 payloads and their CRCs. Use **Normal** when sharing with Bandizip users.
 
@@ -72,15 +76,16 @@ A damaged ZPAQ backup can also trigger a password prompt. If your password fails
 | --- | --- | --- |
 | Explore and extract | Browse folders, search, preview, select, copy and open nested archives. Ctrl+drag sends up to 4,096 files totaling at most 16 MiB from memory to Explorer | Use ordinary drag for folders, larger groups, split sets and archives with download markers. Ordinary drag and nested browsing use temporary files |
 | Extract here | Smart mode avoids an extra folder for a single file or shared top folder. Merge offers Keep both, Skip, Overwrite and a prompt per conflict with an option to repeat the choice | Overwrite stops on a file and folder type conflict |
+| Recycle archive | Ask before moving a local archive to the Recycle Bin, either directly or after a successful full extraction | Excludes split archives, nested views, ASAR, ZPAQ, changed files and network drives |
 | Process several archives | Test, scan or extract up to three archives concurrently. A single unencrypted ZIP can extract independent entries with up to four readers | Other formats, encrypted ZIPs and split sets use one reader per archive |
-| Modify an archive | Add, delete, rename, replace and create folders in a single unencrypted ZIP, 7z, TAR, TGZ, TBZ2 or TXZ. ZIP also supports comments and optional backups. Other edits use a verified rebuild and keep a dated backup | Rebuilding can change compression and metadata. Split sets and protected files require a new archive. Changed ZIPX entries can use Deflate |
-| Edit a document | Edit UTF-8 text up to 4 MiB inside an editable archive. Edit a working copy or an inner ZIP, 7z or supported TAR. Monitor saves and confirm changes before replacing an entry | The monitor runs while the dialog is open. Optional Notepad launch for .txt copies only |
+| Modify an archive | Add, delete, rename, replace and create folders in a single unencrypted ZIP, 7z, TAR, TGZ, TBZ2, TXZ, checksummed BH, LZH or LHA. ZIP also supports comments and optional backups. Other edits use a verified rebuild and keep a dated backup | Rebuilding can change compression and metadata. Split sets and protected files require a new archive. Changed ZIPX entries can use Deflate |
+| Edit a document | Edit UTF-8 text up to 4 MiB inside an editable archive. Edit a working copy or an inner ZIP, 7z, supported TAR, BH, LZH or LHA. Monitor saves and confirm changes before replacing an entry | The monitor runs while the dialog is open. Optional Notepad launch for .txt copies only |
 | Names and details | ZIP64 and numbered ZIPs support manual code pages and verified Unicode fields. BH, ACE and ordinary ALZ offer code pages | Classic split ZIPs support directories across volumes. The ALZ helper uses its own name decoder |
 | Compression | Choose levels, thread limits up to 64, solid 7z and Fast ZIP sampling. Fast ZIP allows shared reads and checks size and timestamp changes | No snapshot of exclusively locked files. No claim of matching another app's speed. Large archive limits need load tests |
 | Split and join | Create numbered ZIP or 7z sets and traditional .z01 sets. Split and join raw files with a separate SHA-256 check | A classic ZIP directory can span volumes. Individual headers must fit on one volume. Minimum part size is 64 KiB. Use numbered parts for ZIP64 |
-| Explorer | Per-user classic submenu, quick ZIP and 7z, smart extraction, file splitting and joining, Open With and Send to | Windows 11 may require Show more options. Windows controls default apps. No Explorer preview extension |
+| Explorer | Per-user classic submenu, quick ZIP and 7z, automatic filenames for ten formats, smart extraction, file splitting and joining, Open With and Send to | Windows 11 may require Show more options. Windows controls default apps. No Explorer preview extension |
 | Scan for malware | Ask the Windows antimalware provider to scan contents. A reported threat blocks the open view | Requires a working provider. Manual scans and optional scans before browsing or batch extraction. A clean result cannot guarantee safety |
-| Repair archive | Write verified records to a new ZIP. ZIP and ZIPX support Store, Deflate, BZip2, LZMA, Zstandard and XZ. BH recovery checks each entry before including it | Skips protected or unverifiable records. BH recovery stops at a broken record boundary. Cannot restore missing bytes |
+| Repair archive | Write verified records to a new ZIP. ZIP and ZIPX support Store, Shrink, Reduce 1–4, Implode, Deflate, Deflate64, BZip2, LZMA, Zstandard and XZ. BH recovery checks each entry before including it | Shrink, Reduce and Implode require local sizes. Shrink limits input and output to 64 MiB each. Skips protected or unverifiable records. BH recovery stops at a broken record boundary. Cannot restore missing bytes |
 | Manage passwords | Reveal saved passwords briefly, make an encrypted backup and recover one entry or restore the list with a new master password. Create a verified protected ZIP or 7z copy after unlocking the source | Recovery requires a saved entry or an earlier backup and its code. No guessing or reset of an unknown archive password |
 | Images | Preview and browse the thumbnail gallery without launching members | File, pixel and supported-image limits apply |
 | Preferences and automation | Accent colors, history, compression settings, JSON import and export, and a command-line mode | DanCoolZip uses its own switches and preference files. No settings migration, enterprise deployment tools or automatic updates |

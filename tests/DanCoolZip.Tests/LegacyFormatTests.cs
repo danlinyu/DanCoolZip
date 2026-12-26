@@ -80,6 +80,30 @@ public class LegacyFormatTests
 public class MoreLegacyFormatTests
 {
     [Theory]
+    // Two encodings per input. The second encodes a final CRC one bit off.
+    [InlineData("425a30317fffffffd56c95ba0000000000", "425a30317fffffffd56c95ba0007c20400", "")]
+    [InlineData("425a303100000000d8f93eb08e80ffffb4c7a6d6311007c7bd4b9e280000", "425a303100000000d8f93eb08e80ffffb4c7a6d6311007c7bd4c2e1f0000", "123456789")]
+    public void OriginalBzipReadsEmptyAndMultiBlockStreams(string hex, string wrongCrc, string expected)
+    {
+        WithTemp(dir =>
+        {
+            var path = Path.Combine(dir, "sample.bz");
+            var bytes = Convert.FromHexString(hex);
+            File.WriteAllBytes(path, bytes);
+            using (var archive = ArchiveEngine.Open(path))
+            {
+                Assert.Equal("BZ", archive.Format);
+                Assert.Equal(Encoding.ASCII.GetBytes(expected), ArchiveEngine.Preview(archive, 0));
+            }
+            File.WriteAllBytes(path, bytes[..^3]);
+            Assert.Throws<EndOfStreamException>(() => ArchiveEngine.Open(path));
+            File.WriteAllBytes(path, Convert.FromHexString(wrongCrc));
+            var error = Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+            Assert.Contains("checksum", error.Message);
+        });
+    }
+
+    [Theory]
     [InlineData("uu", "#0V%T\n`", "Cat")]
     [InlineData("uue", "#0V%T\n`", "Cat")]
     [InlineData("xxe", "1Eq3o\n+", "Cat")]
@@ -110,6 +134,16 @@ public class MoreLegacyFormatTests
                 using var w = new BinaryWriter(File.Create(source));
                 w.Write(4); w.Write(8 + padded); w.Write(4 + padded); w.Write(bytes.Length); w.Write(bytes); w.Write(new byte[padded - bytes.Length]); w.Write(data);
             }
+            const string empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+            string EmptyFile(string block) => System.Text.Json.JsonSerializer.Serialize(new
+            {
+                files = new { item = new { size = 0, offset = "3", integrity = new { algorithm = "SHA256", hash = empty, blockSize = 4194304, blocks = new[] { block } } } }
+            });
+            Fixture(EmptyFile(empty));
+            using (var index = ArchiveEngine.Open(source)) Assert.Empty(ArchiveEngine.Preview(index, 0));
+            Fixture(EmptyFile("bad"));
+            Assert.Throws<InvalidDataException>(() => ArchiveEngine.ConvertLegacy(source, dest, default));
+            Assert.False(File.Exists(dest));
             const string hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
             Fixture("{\"files\":{\"item.txt\":{\"size\":3,\"offset\":\"0\",\"integrity\":{\"algorithm\":\"SHA256\",\"hash\":\"" + hash + "\"}}}}");
             using (var index = ArchiveEngine.Open(source)) Assert.Equal("abc"u8.ToArray(), ArchiveEngine.Preview(index, 0));
@@ -124,6 +158,36 @@ public class MoreLegacyFormatTests
             Assert.False(File.Exists(dest));
             Fixture("{\"files\":{\"item.txt\":{\"link\":\"other\"}}}");
             Assert.Throws<NotSupportedException>(() => ArchiveEngine.ConvertLegacy(source, dest, default));
+        });
+    }
+
+    [Fact]
+    public void AsarReadsAndValidatesUnpackedMembers()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        WithTemp(dir =>
+        {
+            string source = Path.Combine(dir, "app.asar"), dest = Path.Combine(dir, "out.zip");
+            void Fixture(string name, string hash)
+            {
+                string json = "{\"files\":{\"" + name + "\":{\"size\":3,\"unpacked\":true,\"integrity\":{\"algorithm\":\"SHA256\",\"hash\":\"" + hash + "\"}}}}";
+                byte[] bytes = Encoding.UTF8.GetBytes(json); int padded = (bytes.Length + 3) & ~3;
+                using var w = new BinaryWriter(File.Create(source));
+                w.Write(4); w.Write(8 + padded); w.Write(4 + padded); w.Write(bytes.Length); w.Write(bytes); w.Write(new byte[padded - bytes.Length]);
+            }
+            const string hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+            Fixture("item.txt", hash);
+            Directory.CreateDirectory(source + ".unpacked");
+            Assert.ThrowsAny<IOException>(() => ArchiveEngine.ConvertLegacy(source, dest, default));
+            File.WriteAllText(Path.Combine(source + ".unpacked", "item.txt"), "abc");
+            using (var index = ArchiveEngine.Open(source)) Assert.Equal("abc"u8.ToArray(), ArchiveEngine.Preview(index, 0));
+            ArchiveEngine.ConvertLegacy(source, dest, default);
+            using (var zip = ZipFile.OpenRead(dest)) using (var text = new StreamReader(zip.GetEntry("item.txt")!.Open())) Assert.Equal("abc", text.ReadToEnd());
+            File.Delete(dest);
+            File.WriteAllText(Path.Combine(source + ".unpacked", "item.txt"), "bad");
+            Assert.Throws<InvalidDataException>(() => ArchiveEngine.ConvertLegacy(source, dest, default));
+            Fixture("../escape", hash);
+            Assert.Throws<InvalidDataException>(() => ArchiveEngine.ConvertLegacy(source, dest, default));
         });
     }
 

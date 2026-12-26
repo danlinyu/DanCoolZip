@@ -113,26 +113,34 @@ public partial class MainWindow
         });
     }
 
-    async void ExtractClick(object sender, RoutedEventArgs e)
+    async void ExtractClick(object sender, RoutedEventArgs e) => await ChooseExtractionAsync(false);
+
+    async void ExtractAndRecycleClick(object sender, RoutedEventArgs e) => await ChooseExtractionAsync(true);
+
+    async Task ChooseExtractionAsync(bool recycle)
     {
-        if (browser == null || !ExtractButton.IsEnabled) return;
+        if (browser == null || !ExtractButton.IsEnabled || blocked) return;
         var dialog = new OpenFolderDialog
         {
-            Title = "Choose where to create the extracted folder",
+            Title = recycle ? "Extract every file before deciding whether to recycle the archive" : "Choose where to create the extracted folder",
             InitialDirectory = browser.ReadOnly ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) : Path.GetDirectoryName(browser.Archive.FilePath)
         };
-        if (dialog.ShowDialog(this) == true) await ExtractToAsync(dialog.FolderName);
+        if (dialog.ShowDialog(this) == true) await ExtractToAsync(dialog.FolderName, afterExtractAll: recycle ? OfferRecycle : null);
     }
 
-    internal Task ExtractToAsync(string parent, bool? smart = null)
+    internal Task ExtractToAsync(string parent, bool? smart = null, Action<ArchiveIndex>? afterExtractAll = null)
     {
         if (blocked) return Task.CompletedTask;
         var archive = browser!.Archive;
-        var ids = Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
+        var ids = afterExtractAll != null || Files.SelectedItems.Count == 0 ? null : Browser.GetIds(Files.SelectedItems.Cast<Node>());
         return RunAsync("Extracting files", archive.FilePath, password, (key, progress, token) =>
         {
             var result = ArchiveEngine.Extract(archive, ids, parent, key, progress, token, smart ?? preferences.SmartExtract);
-            return () => SetStatus("Extracted to " + result, Directory.Exists(result) ? result : parent);
+            return () =>
+            {
+                SetStatus("Extracted to " + result, Directory.Exists(result) ? result : parent);
+                if (!token.IsCancellationRequested) afterExtractAll?.Invoke(archive);
+            };
         });
     }
 
@@ -180,7 +188,8 @@ public partial class MainWindow
             if (edit != null) ArchiveEngine.RepackWithEdit(archive, edit, token);
             else if (repack) ArchiveEngine.Repack(archive, paths, remove, folder, token);
             else ArchiveEngine.EditZip(archive, paths, folder, remove, progress, token);
-            var next = new Browser(ArchiveEngine.Open(archive.FilePath, codePage: archive.CodePage));
+            // Rebuilt BH names are UTF-8 even if the original used a legacy code page.
+            var next = new Browser(ArchiveEngine.Open(archive.FilePath, codePage: repack ? null : archive.CodePage));
             return () =>
             {
                 Display(next, null, folder);

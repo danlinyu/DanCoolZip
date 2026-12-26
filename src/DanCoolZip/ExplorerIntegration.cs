@@ -110,6 +110,7 @@ internal static class ExplorerIntegration
                 Add(path + @"\command", "", Command(action));
             }
             Verb("01Compress", "Compress with DanCoolZip", "--compress");
+            Verb("07Custom", "Compress with custom name", "--quick-custom");
             Verb("07Zip", "Create ZIP here", "--quick-zip");
             Verb("08SevenZip", "Create 7z here", "--quick-7z");
             if (folder) return;

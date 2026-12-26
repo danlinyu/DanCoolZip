@@ -69,7 +69,7 @@ public static partial class ArchiveEngine
                 case ".egg": ReadEgg(reader, zip, token); break;
                 case ".bh": ReadBh(input, zip, token, codePage); break;
                 case ".alz": ReadAlz(reader, zip, token, codePage); break;
-                case ".asar": ReadAsar(reader, zip, token); break;
+                case ".asar": ReadAsar(reader, source, zip, token); break;
                 case ".uu": case ".uue": case ".xxe": ReadTextArchive(input, zip, Path.GetExtension(source).Equals(".xxe", StringComparison.OrdinalIgnoreCase), token); break;
                 default: throw new NotSupportedException("This legacy archive format is not supported.");
             }

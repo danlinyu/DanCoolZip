@@ -75,7 +75,15 @@ static partial class Program
         await Capture(settings, "settings");
         Check(settings.ScanOnOpen.IsChecked == true && settings.Smart.IsChecked == true && settings.Backup.IsChecked == true && settings.Recycle.IsChecked == true && settings.Threads.Text == "3" &&
             settings.Format.SelectedIndex == (int)ArchiveKind.Tgz, "Settings controls reflect saved choices");
+        settings.CustomPattern.Text = "${NAME}_%Y.7z";
+        Check(settings.PatternExample.Text.Contains("Example_") && settings.PatternExample.Text.EndsWith(".7z"), "Live custom filename example");
         settings.Close();
+        var custom = new MainWindow(false, options: new Preferences { CustomNamePattern = "custom.7z" });
+        Show(custom);
+        await custom.LaunchAsync(["--quick-custom", sample]);
+        await custom.LaunchAsync(["--quick-custom", sample]);
+        Check(File.Exists(Path.Combine(root, "custom.7z")) && File.Exists(Path.Combine(root, "custom (1).7z")), "Custom archive creates 7z and preserves existing file");
+        custom.Close();
 
         await main.LaunchAsync(["--quick-zip", sample]);
         var zip = Path.ChangeExtension(sample, ".zip");

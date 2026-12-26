@@ -100,6 +100,11 @@ public partial class MainWindow : Window
     void HomeClick(object sender, RoutedEventArgs e)
     {
         if (job != null) return;
+        CloseArchive();
+    }
+
+    void CloseArchive()
+    {
         preview?.Cancel();
         browser?.Archive.Dispose();
         browser = null;

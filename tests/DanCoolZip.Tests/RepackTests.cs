@@ -12,6 +12,9 @@ public sealed class RepackTests : IDisposable
     [Theory]
     [InlineData(ArchiveKind.Tar, "tar")]
     [InlineData(ArchiveKind.SevenZip, "7z")]
+    [InlineData(ArchiveKind.Bh, "bh")]
+    [InlineData(ArchiveKind.Lzh, "lzh")]
+    [InlineData(ArchiveKind.Lzh, "lha")]
     public void RecreatesAndBacksUp(ArchiveKind kind, string extension)
     {
         var source = Path.Combine(root, "source"); Directory.CreateDirectory(source);
@@ -21,12 +24,12 @@ public sealed class RepackTests : IDisposable
         var path = Path.Combine(root, "test." + extension);
         ArchiveEngine.Create(path, [source], kind, PackingLevel.Normal);
         var old = File.ReadAllBytes(path);
-        var archive = ArchiveEngine.Open(path);
+        using var archive = ArchiveEngine.Open(path);
         var addition = Path.Combine(root, "new"); File.WriteAllText(addition, "new");
         ArchiveEngine.Repack(archive, [addition], [archive.Items.Single(x => x.Path == "source/remove").Id], "source");
         var backup = Assert.Single(Directory.GetFiles(root, "test." + extension + ".*.bak"));
         Assert.Equal(old, File.ReadAllBytes(backup));
-        var updated = ArchiveEngine.Open(path);
+        using var updated = ArchiveEngine.Open(path);
         Assert.DoesNotContain(updated.Items, x => x.Path == "source/remove");
         Assert.Contains(updated.Items, x => x.Path == "source/empty" && x.IsFolder);
         var extracted = ArchiveEngine.Extract(updated, null, root, preserveTree: true);

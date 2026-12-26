@@ -13,6 +13,11 @@ public partial class MainWindow
     {
         if (args is ["--split-file", var split]) { await SplitFileAsync(split); return; }
         if (args is ["--join-file", var first]) { await JoinFileAsync(first); return; }
+        if (args is ["--quick-custom", var customSource])
+        {
+            await QuickCreateAsync(customSource);
+            return;
+        }
         if (args is ["--quick-zip" or "--quick-7z", var source])
         {
             await QuickCreateAsync(source, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
@@ -67,6 +72,7 @@ public partial class MainWindow
         EncodingItem.IsEnabled = !blocked && browser?.Archive.Format is "ZIP" or "BH" or "ALZ" or "ACE";
         MergeItem.IsEnabled = !blocked && browser != null && ExtractButton.IsEnabled;
         SmartItem.IsEnabled = !blocked && browser is { ReadOnly: false } && ExtractButton.IsEnabled;
+        RecycleMenu.IsEnabled = !blocked && browser is { ReadOnly: false } && CanRecycle(browser.Archive);
         ScanItem.IsEnabled = browser != null && ScanButton.IsEnabled;
         GalleryItem.IsEnabled = browser != null && GalleryButton.IsEnabled;
         try

@@ -14,6 +14,8 @@ public static partial class ArchiveEngine
             "TAR.GZ" => ArchiveKind.Tgz,
             "TAR.BZ2" => ArchiveKind.Tbz2,
             "TAR.XZ" => ArchiveKind.Txz,
+            "BH" when ext == ".bh" && !archive.MissingBhChecksums => ArchiveKind.Bh,
+            "LZH" when ext is ".lzh" or ".lha" => ArchiveKind.Lzh,
             _ => null
         };
     }
@@ -44,7 +46,7 @@ public static partial class ArchiveEngine
         ArgumentNullException.ThrowIfNull(remove);
         ArgumentNullException.ThrowIfNull(folder);
         token.ThrowIfCancellationRequested();
-        if (!CanRepack(archive)) throw new InvalidOperationException("Choose a single unencrypted 7z, TAR, TGZ, TBZ2 or TXZ archive.");
+        if (!CanRepack(archive)) throw new InvalidOperationException("This archive cannot be rebuilt safely. Convert it to a new archive instead.");
         if (folder.Length != 0 && SafeName(folder) != folder) throw new ArgumentException("Invalid target folder.", nameof(folder));
         var ids = remove.ToHashSet();
         if (ids.Count != remove.Count || archive.Items.Count(x => ids.Contains(x.Id)) != ids.Count)

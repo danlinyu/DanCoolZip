@@ -30,9 +30,11 @@ public static partial class ArchiveEngine
         var utf8 = new UTF8Encoding(false, true);
         Span<byte> header = stackalloc byte[37];
         Span<byte> nameBytes = stackalloc byte[258];
+        long previous = -1;
         do
         {
             token.ThrowIfCancellationRequested();
+            long start = input.Position;
             if (recover && input.Length - input.Position < header.Length) { skipped++; break; }
             input.ReadExactly(header);
             int nameLength = BinaryPrimitives.ReadUInt16LittleEndian(header[33..]);
@@ -92,7 +94,18 @@ public static partial class ArchiveEngine
             name = name.Replace('\\', '/');
             if (name.EndsWith('/') && size == 0 && packed == 0 && method == 0) directory = true;
             if (directory) name = name.TrimEnd('/');
-            if (SafeName(name) != name || !names.Add(name)) throw new InvalidDataException("Unsafe or duplicate BH filename.");
+            if (SafeName(name) != name) throw new InvalidDataException("Unsafe BH filename.");
+            if (!names.Add(name))
+            {
+                // PACL 2.0 sometimes repeats the entire preceding record, including the header.
+                long length = input.Position + packed - start;
+                if (previous < 0 || start - previous != length || !SameBhRecord(input, previous, start, length, token))
+                    throw new InvalidDataException("Conflicting or nonconsecutive duplicate BH filename.");
+                previous = start;
+                skipped++;
+                continue;
+            }
+            previous = -1;
             if (!directory) files.Add(name);
 
             if (recover)
@@ -128,10 +141,27 @@ public static partial class ArchiveEngine
                 continue;
             }
             DecodeBh(payload, target, method, size, packed, plainFilZip ? null : crc, token);
+            if (!directory && header[6..11] is [0x25, 3, 0x32, 2 or 4, 8]) previous = start;
         }
         while (input.Position < input.Length);
         RejectFileParents(names, files);
         return (recovered, skipped);
+    }
+
+    private static bool SameBhRecord(Stream input, long first, long second, long length, CancellationToken token)
+    {
+        Span<byte> a = stackalloc byte[8192], b = stackalloc byte[8192];
+        for (long offset = 0; offset < length; offset += a.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = (int)Math.Min(a.Length, length - offset);
+            input.Position = first + offset;
+            input.ReadExactly(a[..count]);
+            input.Position = second + offset;
+            input.ReadExactly(b[..count]);
+            if (!a[..count].SequenceEqual(b[..count])) return false;
+        }
+        return true;
     }
 
     private static void DecodeBh(LegacyBoundedStream payload, Stream target, int method, uint size,

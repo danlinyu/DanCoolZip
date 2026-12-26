@@ -46,6 +46,57 @@ public partial class MainWindow
         return window.ShowDialog() == true ? input.Text : null;
     }
 
+    internal static bool CanRecycle(ArchiveIndex archive)
+    {
+        if (archive.IsSplit || archive.Revision != null || archive.MissingBhChecksums ||
+            !ArchiveFormats.Extensions.Contains(Path.GetExtension(archive.FilePath), StringComparer.OrdinalIgnoreCase) ||
+            Path.GetExtension(archive.FilePath).ToLowerInvariant() is ".asar" or ".zpaq" or ".001" or ".z01") return false;
+        try
+        {
+            var file = new FileInfo(archive.FilePath);
+            if (file.FullName.StartsWith(@"\\", StringComparison.Ordinal) || new DriveInfo(file.Directory!.Root.FullName).DriveType != DriveType.Fixed ||
+                !file.Exists || file.Length != archive.Length || file.LastWriteTimeUtc != archive.ModifiedUtc ||
+                file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            for (var item = file.Directory; item != null; item = item.Parent)
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    void RecycleClick(object sender, RoutedEventArgs e)
+    {
+        if (job == null && browser != null) OfferRecycle(browser.Archive);
+    }
+
+    void OfferRecycle(ArchiveIndex archive)
+    {
+        if (blocked || browser is not { ReadOnly: false } || browser.Archive != archive) return;
+        if (!CanRecycle(archive)) { SetStatus("Kept the archive. Reopen it to check for changes."); return; }
+        string path = archive.FilePath;
+        if (MessageBox.Show(this, $"Move this archive to the Recycle Bin?\n\n{path}\n\nIf Windows offers permanent deletion, choose Cancel to keep the archive.",
+            "Recycle archive", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        try
+        {
+            if (!CanRecycle(archive)) { SetStatus("Kept the archive because it changed."); return; }
+            SendToRecycleBin(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException or ArgumentException)
+        {
+            if (File.Exists(path)) { SetStatus("Kept the original archive."); return; }
+        }
+        if (File.Exists(path)) return;
+        try { recent.Forget(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { SetStatus("Could not update recent archives."); }
+        CloseArchive();
+    }
+
+    static void SendToRecycleBin(string path) =>
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
+            Microsoft.VisualBasic.FileIO.UIOption.AllDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
+            Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+
     void OfferBackupToWindows(ArchiveIndex previous)
     {
         if (!preferences.RecycleZipBackup || previous.LastBackupPath is not string path || !File.Exists(path)) return;
@@ -54,10 +105,7 @@ public partial class MainWindow
             // The shell may not support recycling on remote or removable volumes.
             if (new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Fixed)
             {
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
-                    Microsoft.VisualBasic.FileIO.UIOption.AllDialogs,
-                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                    Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException);
+                SendToRecycleBin(path);
                 return;
             }
         }

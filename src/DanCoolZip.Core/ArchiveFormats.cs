@@ -27,7 +27,7 @@ public static class ArchiveFormats
          ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
     ];
     // These can also be programs, installer packages or unrelated data. Do not register them as defaults.
-    public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm", ".c00", ".i01"];
+    public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm", ".c00", ".i01", .. Enumerable.Range(0, 100).Select(n => $".r{n:00}")];
     public static readonly string Filter = string.Join(';', Extensions.Concat(OpenOnly).Select(ext => "*" + ext));
 
     public static bool IsArchive(string file) => Extensions.Concat(OpenOnly).Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase);
@@ -71,6 +71,7 @@ public static partial class ArchiveEngine
     {
         using var input = File.OpenRead(path);
         if (input.Length == 0) throw new InvalidDataException("The compressed file is empty.");
+        if (codec == "BZ") { LegacyBzip.Decode(input, output, token); return; }
         if (codec == "AES")
         {
             if (string.IsNullOrEmpty(password)) throw new PasswordRequiredException("An AES Crypt password is required.");

@@ -138,7 +138,7 @@ public partial class MainWindow
     internal static bool CanOpenInNotepad(string path) => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase);
 
     static bool IsEditableArchiveName(string path) =>
-        new[] { ".zip", ".7z", ".tar", ".tgz", ".tbz2", ".txz", ".tar.gz", ".tar.bz2", ".tar.xz" }
+        new[] { ".zip", ".7z", ".tar", ".tgz", ".tbz2", ".txz", ".tar.gz", ".tar.bz2", ".tar.xz", ".bh", ".lzh", ".lha" }
             .Any(suffix => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
 
     static async Task<byte[]> FileDigest(string path)

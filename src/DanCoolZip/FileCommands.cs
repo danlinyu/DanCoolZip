@@ -219,14 +219,17 @@ public partial class MainWindow
             await OpenAsync(source.FilePath, choices[selection.SelectedIndex].Code, password);
     }
 
-    internal Task QuickCreateAsync(string source, ArchiveKind kind)
+    internal Task QuickCreateAsync(string source, ArchiveKind? selected = null)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
-        string name = Directory.Exists(full) ? Path.GetFileName(full) : Path.GetFileNameWithoutExtension(full);
         var parent = Path.GetDirectoryName(full) ?? throw new IOException("Select a file or folder.");
-        string target = Path.Combine(parent, name + ArchiveFormats.Suffixes[(int)kind]);
+        string name = Directory.Exists(full) ? Path.GetFileName(full) : Path.GetFileNameWithoutExtension(full);
+        var (filename, kind) = selected is ArchiveKind chosen
+            ? (name + ArchiveFormats.Suffixes[(int)chosen], chosen)
+            : CustomFilename.Expand(preferences.CustomNamePattern, name, DateTime.Now);
+        string target = Path.Combine(parent, filename);
         for (int i = 1; Path.Exists(target); i++)
-            target = Path.Combine(parent, $"{name} ({i})" + ArchiveFormats.Suffixes[(int)kind]);
+            target = Path.Combine(parent, $"{Path.GetFileNameWithoutExtension(filename)} ({i}){Path.GetExtension(filename)}");
         return RunAsync("Creating archive", target, null, (_, progress, token) =>
         {
             ArchiveEngine.Create(target, [full], kind, PackingLevel.Normal, progress: progress, token: token, threads: preferences.Threads);

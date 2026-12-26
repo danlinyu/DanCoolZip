@@ -17,6 +17,7 @@ internal sealed record Preferences
     public bool RecycleZipBackup { get; init; }
     public ArchiveKind DefaultFormat { get; init; } = ArchiveKind.Zip;
     public int? Threads { get; init; }
+    public string CustomNamePattern { get; init; } = CustomFilename.Default;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -28,6 +29,8 @@ internal sealed record Preferences
 
     private void Validate()
     {
+        if (CustomNamePattern is null) throw new InvalidDataException("Invalid filename pattern.");
+        CustomFilename.Expand(CustomNamePattern, "Example", DateTime.Now);
         if (Accent is not ("Blue" or "Teal" or "Plum" or "Green" or "Amber") ||
             !Enum.IsDefined(DefaultFormat) ||
             Threads is < 1 or > 64)

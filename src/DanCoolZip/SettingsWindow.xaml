@@ -21,6 +21,10 @@
                 <CheckBox x:Name="Backup" Content="Back up ZIP archives before editing"/>
                 <CheckBox x:Name="Recycle" Margin="20,8,0,0" IsEnabled="{Binding IsChecked, ElementName=Backup}"
                           Content="Send the backup to the Recycle Bin after a successful edit"/>
+                <TextBlock Text="Custom archive filename" Style="{StaticResource Heading}" Margin="0,20,0,7"/>
+                <TextBox x:Name="CustomPattern" MaxLength="255" TextChanged="PatternChanged" Height="34" VerticalContentAlignment="Center" AutomationProperties.Name="Custom archive filename"/>
+                <TextBlock Text="Use ${NAME} for the source, %Y%m%d for the date and %H%M%S for the time. The extension sets the format, such as .zip or .7z." Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                <TextBlock x:Name="PatternExample" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 <Grid Margin="0,20,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <StackPanel><TextBlock Text="Default creation format" Style="{StaticResource Heading}" Margin="0,0,0,7"/><ComboBox x:Name="Format" Height="34" VerticalContentAlignment="Center" AutomationProperties.Name="Default creation format"/></StackPanel>

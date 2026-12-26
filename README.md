@@ -1,6 +1,6 @@
 # DanCoolZip
 
-DanCoolZip is an ad-free archive manager for Windows x64. Drop an archive on the window to browse it. Drop files or folders on Home to create an archive. Drop them on an editable ZIP, 7z or TAR to add them. Hold Ctrl to start a new archive instead.
+DanCoolZip is an ad-free archive manager for Windows x64. Drop an archive on the window to browse it. Drop files or folders on Home to create an archive. Drop them on an editable archive to add them. Hold Ctrl to start a new archive instead.
 
 See the [format and workflow comparison](COMPATIBILITY.md) before switching your default archive app.
 
@@ -39,6 +39,10 @@ Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanC
 2. Right-click a file or folder and choose **DanCoolZip**. On Windows 11, use **Show more options** or press **Shift+F10**.
 3. Choose **Create ZIP here** or **Create 7z here** for one-click compression. Choose **Compress with DanCoolZip** to customize the archive. For multiple items, select them together and choose **Send to → DanCoolZip**.
 
+To name archives automatically, choose **Tools → Settings → Custom archive filename**. Then right-click a file or folder and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the source name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time. Existing files keep their names. DanCoolZip numbers new copies.
+
+The extension selects ZIP, 7z, TAR, TGZ, TBZ2, TXZ, ISO, ZIPX, LZH or BH. The pattern accepts one filename. It cannot redirect output to another folder.
+
 On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. ZIP and ZIPX files have a **Repair** command. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first .001 part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
 
 Registration applies only to your Windows account. To open a format by double-clicking, choose **Tools → Choose default apps** and select its extension in Windows Settings. To remove the commands, choose **Tools → Remove Explorer integration** before moving or deleting the app. The executable also accepts `--register` and `--unregister`.
@@ -65,10 +69,11 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 
 - **Batch operations** tests, scans or extracts multiple archives. Drag files into the list. Hover over a filename or result for the full path.
 - **Tools → Extract here (smart)** extracts a single top-level file directly. Existing files stay intact. To use smart mode by default, choose **Tools → Settings**.
+- **Tools → Move archive to Recycle Bin** lets you recycle a local archive now or after extracting **all** files. The second command ignores any selection. DanCoolZip asks before moving the original. Choose **No** to keep it. Split sets, read-only views and changed files are excluded.
 - **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Choose **Ask for each conflict** to decide as you go or apply one answer to the remaining conflicts. Overwrite stops on file and folder type conflicts.
 - **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. For an encrypted input, use **Change password or encrypt a copy** after unlocking it.
-- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2 or TXZ to rename it, replace it or edit text. Choose **Edit a working copy** for an external editor. DanCoolZip can open a saved `.txt` copy in Notepad with your permission. When the monitor detects a saved change, choose **Review change** and confirm replacement. DanCoolZip checks the file again before importing it. The working copy stays in your chosen folder.
-- Choose **Edit nested archive** for a ZIP, 7z or supported TAR inside another editable archive. Close the inner window after editing. DanCoolZip tests the edited archive before saving it back.
+- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2, TXZ, BH, LZH or LHA to rename it, replace it or edit text. Choose **Edit a working copy** for an external editor. DanCoolZip can open a saved `.txt` copy in Notepad with your permission. When the monitor detects a saved change, choose **Review change** and confirm replacement. DanCoolZip checks the file again before importing it. The working copy stays in your chosen folder.
+- Choose **Edit nested archive** for a ZIP, 7z, supported TAR, BH, LZH or LHA inside another editable archive. Close the inner window after editing. DanCoolZip tests the edited archive before saving it back.
 - Drag files to Explorer to copy them. To transfer up to 4,096 files totaling at most 16 MiB from memory, hold Ctrl while dragging. This requires a single archive without a Windows download marker. Ordinary drag uses temporary files and preserves download information.
 - Under **Tools → Settings**, enable ZIP backups to keep a dated `.bak` beside the original. Optionally send that backup to the Windows Recycle Bin after a successful edit on a fixed drive. The same window controls the default format, threads, color, history and preferences import or export. Preferences exclude passwords.
 - Use **Tools → Filename encoding** to reopen ZIP, BH, ACE or standard ALZ filenames with a different code page. **Tools → Archive information** shows details and available comments.
@@ -77,17 +82,20 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 ## Browse, scan and repair
 
 - Open **BlakHole (.bh)** archives directly. Stored, Deflate and BZip2 entries passed tests on original PowerArchiver archives. Enter a known password for protected entries. Use **Tools → Inspect BH methods** to count each compression method across selected archives without unpacking them. This reads headers only. Use **Test** to check contents. Methods 1 and 3 remain experimental. [See the interoperability results](COMPATIBILITY.md#blakhole-interoperability).
+- Keep all parts of a RAR archive together. Open the first volume or a later `.part02.rar` or `.r00` file. DanCoolZip checks that the selected part belongs to the set.
+- For Electron ASAR packages, keep the matching `.asar.unpacked` folder beside the archive. Reopen the archive to refresh the files in that folder.
+- Original BZip (`BZ0`) and BZip2 (`BZh`) both open with the `.bz` extension.
 - Keep split ACE, DAA, GBI and ISZ files together. Open the first file, such as `photos.ace`, `disc.part01.daa` or `disc.isz`. For protected files, enter the known password in the desktop dialog.
 - To keep a complete image, open a supported DAA, GBI, ISZ or raw BIN. Choose **Tools → Save disc image as ISO**. DanCoolZip compares the new ISO against the decoded image and keeps the original. **The saved ISO is unencrypted.**
 - For a numbered ZPAQ backup, choose **Tools → File parts → Open ZPAQ volumes**. Select all volumes from the same backup, starting with 01 or 001. A missing final update can leave a readable but older backup. Verify the latest files after extraction.
 - For a ZPAQ journal, use **Tools → File parts → ZPAQ version history** to open an earlier version. Extract the files you need. F5 reloads that version. The backup stays unchanged. Protected ZPAQ journals require the original password.
 - For split ALZ and EGG sets, keep all the parts together and open the .alz or .vol1.egg file. Enter a known password in the desktop dialog for protected files. The unlocked view uses memory and has a 128 MiB limit including the temporary ZIP directory.
-- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2 or TXZ rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
+- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2, TXZ, checksummed BH, LZH or LHA rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
 - **Preview** displays text and images without launching the files. **Gallery** shows JPEG, BMP, GIF, PNG, TIFF, PSD and WebP thumbnails. Click a thumbnail to enlarge it. Use the arrow keys to move between images. Previews are limited to 16 MiB per file, 50 megapixels and 65,536 characters of text.
 - **Test** checks whether the archive can be read without errors.
 - **Scan** sends nonempty file contents in memory to the Windows Antimalware Scan Interface (AMSI). You need a compatible antivirus provider. Large files use 8 MiB chunks. Scan results depend on the provider. A detection stops the scan and disables extraction, previews and editing in the current view.
 - In **Tools → Settings**, select **Scan before opening archives or extracting in batches** to scan automatically. This setting starts off. Opening large archives can take longer. If Windows cannot complete the scan, DanCoolZip stops the operation.
-- **Tools → Repair archive** accepts ZIP, ZIPX and BH files even if they fail to open. Choose a new ZIP name. DanCoolZip checks sizes and CRC-32 checksums, then tests the recovered ZIP. The original stays unchanged. ZIP recovery supports Store, Deflate, BZip2, LZMA, Zstandard and XZ. BH recovery stops if a damaged header prevents locating the next record. Protected entries and entries without checksums are skipped. The skipped count covers recognized records only.
+- **Tools → Repair archive** accepts ZIP, ZIPX and BH files even if they fail to open. Choose a new ZIP name. DanCoolZip checks sizes and CRC-32 checksums, then tests the recovered ZIP. The original stays unchanged. ZIP recovery supports Store, Shrink, Reduce, Implode, Deflate, Deflate64, BZip2, LZMA, Zstandard and XZ. Shrink, Reduce and Implode need sizes in the local header. Shrink accepts up to 64 MiB each for compressed and uncompressed data. BH recovery stops if a damaged header prevents locating the next record. Protected entries and entries without checksums are skipped. The skipped count covers recognized records only.
 
 ## Saved passwords and history
 
@@ -120,7 +128,7 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 | Toggle preview | Space |
 | Image gallery | Ctrl+G |
 | Go up one folder or go back | Backspace or Alt+Left |
-| Add or delete in a ZIP, 7z or TAR | Insert or Delete |
+| Add or delete in an editable archive | Insert or Delete |
 | Return home | Ctrl+W |
 | List all shortcuts | F1 |
 

@@ -30,6 +30,7 @@ public partial class SettingsWindow : Window
         Recycle.IsChecked = value.RecycleZipBackup;
         Format.SelectedIndex = (int)value.DefaultFormat;
         Threads.Text = value.Threads?.ToString() ?? "Auto";
+        CustomPattern.Text = value.CustomNamePattern;
     }
 
     private Preferences ReadValue()
@@ -51,8 +52,16 @@ public partial class SettingsWindow : Window
             BackupZip = Backup.IsChecked == true,
             RecycleZipBackup = Backup.IsChecked == true && Recycle.IsChecked == true,
             DefaultFormat = (ArchiveKind)Format.SelectedIndex,
-            Threads = threads
+            Threads = threads,
+            CustomNamePattern = CustomPattern.Text
         };
+    }
+
+    private void PatternChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (PatternExample == null) return;
+        try { PatternExample.Text = "Example: " + CustomFilename.Expand(CustomPattern.Text, "Example", DateTime.Now).Name; }
+        catch (InvalidDataException ex) { PatternExample.Text = ex.Message; }
     }
 
     private void SaveClick(object sender, RoutedEventArgs e)

@@ -64,6 +64,10 @@
                                     <MenuItem Header="Overwrite existing files…" Tag="Overwrite" Click="MergeClick"/>
                                 </MenuItem>
                                 <MenuItem x:Name="SmartItem" Header="Extract here (smart)" Click="SmartClick"/>
+                                <MenuItem x:Name="RecycleMenu" Header="Move archive to Recycle Bin">
+                                    <MenuItem Header="Extract all, then ask to recycle…" Click="ExtractAndRecycleClick"/>
+                                    <MenuItem Header="Recycle archive now…" Click="RecycleClick"/>
+                                </MenuItem>
                                 <Separator/>
                                 <MenuItem Header="Settings…" Click="SettingsClick"/>
                                 <MenuItem x:Name="ExplorerItem" Header="Explorer integration" Click="ExplorerClick"/>
