@@ -49,6 +49,7 @@
                         <ComboBoxItem Content="BZ2"/><ComboBoxItem Content="TBZ2"/><ComboBoxItem Content="TXZ"/>
                         <ComboBoxItem Content="ISO (Joliet)"/><ComboBoxItem Content="ZIPX (XZ)"/>
                         <ComboBoxItem Content="LZH"/><ComboBoxItem Content="EXE (SFX)"/>
+                        <ComboBoxItem Content="BH (BlakHole)"/>
                     </ComboBox>
                 </StackPanel>
             </Grid>

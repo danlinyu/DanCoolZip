@@ -10,6 +10,10 @@ public sealed record ZipRepairResult(string FilePath, int Recovered, int Skipped
 public static partial class ArchiveEngine
 {
     public static ZipRepairResult RepairZip(string source, string destination,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken token = default) =>
+        RepairToZip(source, destination, progress, token);
+
+    public static ZipRepairResult RepairToZip(string source, string destination,
         IProgress<ArchiveProgress>? progress = null, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -32,7 +36,11 @@ public static partial class ArchiveEngine
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
             using (var reader = new BinaryReader(input, Encoding.UTF8, true))
             {
-                while (FindRecord(input, buffer, false, token) == LocalHeader && input.Length - input.Position >= 30)
+                if (Path.GetExtension(source).Equals(".bh", StringComparison.OrdinalIgnoreCase))
+                {
+                    (recovered, skipped) = ReadBh(input, zip, token, null, recover: true, progress: progress);
+                }
+                else while (FindRecord(input, buffer, false, token) == LocalHeader && input.Length - input.Position >= 30)
                 {
                     long start = input.Position;
                     token.ThrowIfCancellationRequested();
@@ -74,6 +82,7 @@ public static partial class ArchiveEngine
                             0 => bounded,
                             8 => new DeflateStream(bounded, CompressionMode.Decompress),
                             12 => SharpCompress.Compressors.BZip2.BZip2Stream.Create(bounded, SharpCompress.Compressors.CompressionMode.Decompress, true),
+                            14 => ZipLzma(bounded, size),
                             93 => new ZstdSharp.DecompressionStream(bounded, checkEndOfStream: true),
                             95 => new SharpCompress.Compressors.Xz.XZStream(bounded),
                             _ => throw new InvalidDataException()
@@ -126,6 +135,19 @@ public static partial class ArchiveEngine
             return new ZipRepairResult(destination, recovered, skipped);
         }
         finally { if (File.Exists(stage)) File.Delete(stage); }
+    }
+
+    private static Stream ZipLzma(RepairInput input, long size)
+    {
+        // ZIP method 14 starts with the SDK version and the length of its property block.
+        Span<byte> header = stackalloc byte[4];
+        input.ReadExactly(header);
+        if (BinaryPrimitives.ReadUInt16LittleEndian(header[2..]) != 5) throw new InvalidDataException();
+        byte[] properties = new byte[5];
+        input.ReadExactly(properties);
+        if (properties[0] >= 225 || BinaryPrimitives.ReadUInt32LittleEndian(properties.AsSpan(1)) > 512 * 1024 * 1024)
+            throw new InvalidDataException("Unsupported LZMA properties.");
+        return SharpCompress.Compressors.LZMA.LzmaStream.Create(properties, input, input.Length - input.Position, size, false);
     }
 
     private static IEnumerable<string> Parents(string path)
@@ -215,7 +237,7 @@ public static partial class ArchiveEngine
 
         string? name = null;
         bool directory = false;
-        if ((flags & 1) == 0 && method is 0 or 8 or 12 or 93 or 95 && size >= 0)
+        if ((flags & 1) == 0 && method is 0 or 8 or 12 or 14 or 93 or 95 && size >= 0)
         {
             try
             {

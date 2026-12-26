@@ -15,7 +15,7 @@ public static class ArchiveFormats
     internal static string ZpaqHelper => Path.Combine(AppContext.BaseDirectory, "x64", "DanCoolZip.Zpaq.exe");
 
     // Keep enum order stable for the creation dialog and the command line.
-    public static readonly string[] Suffixes = [".zip", ".7z", ".tar", ".gz", ".xz", ".tgz", ".bz2", ".tbz2", ".txz", ".iso", ".zipx", ".lzh", ".exe"];
+    public static readonly string[] Suffixes = [".zip", ".7z", ".tar", ".gz", ".xz", ".tgz", ".bz2", ".tbz2", ".txz", ".iso", ".zipx", ".lzh", ".exe", ".bh"];
     public static readonly string[] Extensions = [
         ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".cab", ".iso", ".jar", ".apk", ".wim", ".zipx", ".001", ".z01",
         ".arj", ".br", ".bz", ".bzip2", ".gzip", ".deb", ".egg", ".alz", ".lha", ".lzh", ".lz", ".lzma", ".tbz", ".tbz2", ".tlz",

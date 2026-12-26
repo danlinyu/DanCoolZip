@@ -42,7 +42,7 @@ public static partial class ArchiveEngine
             throw new IOException("Destination already exists.");
         if (inputs.Count == 0)
             throw new ArgumentException("Select at least one input.");
-        if (kind is ArchiveKind.Tar or ArchiveKind.Iso && !string.IsNullOrEmpty(password))
+        if (kind is ArchiveKind.Tar or ArchiveKind.Iso or ArchiveKind.Bh && !string.IsNullOrEmpty(password))
             throw new ArgumentException("This format does not support passwords.");
         var destinationParent = Path.GetDirectoryName(destination)!;
         if (!Directory.Exists(destinationParent))
@@ -71,6 +71,16 @@ public static partial class ArchiveEngine
         var temp = Path.Combine(destinationParent, ".dancoolzip-output-" + Guid.NewGuid().ToString("N"));
         try
         {
+            if (kind == ArchiveKind.Bh)
+            {
+                temp += ".bh";
+                WriteBh(temp, entries, level, progress, token);
+                using (var check = Open(temp, token: token)) Test(check, token: token);
+                token.ThrowIfCancellationRequested();
+                File.Move(temp, destination, false);
+                progress?.Report(new("Archive created", 100));
+                return;
+            }
             if (kind == ArchiveKind.Zip && level == PackingLevel.Fast && string.IsNullOrEmpty(password) && threads == null)
             {
                 FastZip(temp, entries, progress, token);

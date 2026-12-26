@@ -22,7 +22,7 @@ public static partial class ArchiveEngine
     }
 
     private static void CopyLegacyBlock(Stream decoded, LegacyBoundedStream compressed, Stream target,
-        ulong length, uint expectedCrc, string format, CancellationToken token)
+        ulong length, uint? expectedCrc, string format, CancellationToken token)
     {
         var check = new Crc32();
         byte[] buffer = new byte[65536];
@@ -37,7 +37,7 @@ public static partial class ArchiveEngine
             check.Append(buffer.AsSpan(0, n));
             target.Write(buffer, 0, n);
         }
-        if (compressed.Remaining != 0 || total != length || check.GetCurrentHashAsUInt32() != expectedCrc)
+        if (compressed.Remaining != 0 || total != length || expectedCrc.HasValue && check.GetCurrentHashAsUInt32() != expectedCrc.Value)
             throw new InvalidDataException($"{format} size or checksum mismatch.");
     }
 
@@ -45,6 +45,7 @@ public static partial class ArchiveEngine
     {
         private readonly Stream input;
         public long Remaining { get; private set; }
+        public bool RequireEndMarker { get; init; }
         public LegacyBoundedStream(Stream input, long length)
         {
             if (length < 0 || length > input.Length - input.Position) throw new EndOfStreamException();
@@ -54,6 +55,8 @@ public static partial class ArchiveEngine
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
         public override int Read(Span<byte> buffer)
         {
+            if (Remaining == 0 && RequireEndMarker && !buffer.IsEmpty)
+                throw new InvalidDataException("Missing end of Deflate data.");
             if (Remaining == 0) return 0;
             int count = input.Read(buffer[..(int)Math.Min(buffer.Length, Remaining)]);
             if (count == 0 && buffer.Length != 0) throw new EndOfStreamException();

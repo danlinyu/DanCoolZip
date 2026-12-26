@@ -1,6 +1,6 @@
 namespace DanCoolZip.Core;
 
-public enum ArchiveKind { Zip, SevenZip, Tar, GZip, Xz, Tgz, BZip2, Tbz2, Txz, Iso, ZipX, Lzh, Sfx }
+public enum ArchiveKind { Zip, SevenZip, Tar, GZip, Xz, Tgz, BZip2, Tbz2, Txz, Iso, ZipX, Lzh, Sfx, Bh }
 public enum PackingLevel { Store, Fast, Normal, Maximum }
 
 public sealed record ArchiveItem(int Id, string Path, bool IsFolder, long Size, DateTime Modified, bool Encrypted)
@@ -24,6 +24,7 @@ public sealed class ArchiveIndex : IDisposable
 
     internal FileInfo[] Parts { get; }
     internal bool Numbered => ArchiveEngine.IsNumbered(FilePath);
+    public bool MissingBhChecksums => Format == "BH" && Items.Any(i => i.Comment == ArchiveEngine.MissingBhCrc);
     public bool IsSplit => Parts.Length > 1 || Numbered;
     public int? Revision { get; init; }
     public string[]? ZpaqVolumes => Format == "ZPAQ" && Parts.Length > 1 ? Parts.Select(p => p.FullName).ToArray() : null;

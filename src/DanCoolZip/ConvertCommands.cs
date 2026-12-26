@@ -87,9 +87,10 @@ public partial class MainWindow
         try
         {
             byte[] original = await FileDigest(copy);
+            byte[]? selectedDigest = null;
             if (nested)
             {
-                var child = new MainWindow(false) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+                var child = new MainWindow(false, options: preferences) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
                 child.Loaded += async (_, _) =>
                 {
                     await child.OpenAsync(copy);
@@ -111,11 +112,13 @@ public partial class MainWindow
                         Process.Start(start);
                     }
                 }
-                else Process.Start(new ProcessStartInfo(Path.GetDirectoryName(copy)!) { UseShellExecute = true });
-                if (MessageBox.Show(this, $"Edit and save the copy in your editor, then close the file.\n\n{copy}\n\nChoose OK to check for changes.",
-                    "Working copy", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+                var monitor = new WorkingCopyDialog(this, copy, original);
+                if (monitor.ShowDialog() != true) return;
+                selectedDigest = monitor.SelectedDigest;
             }
             byte[] edited = await FileDigest(copy);
+            if (selectedDigest != null && !selectedDigest.AsSpan().SequenceEqual(edited))
+                throw new IOException("The working copy changed again. Please start the update again.");
             if (original.AsSpan().SequenceEqual(edited))
             {
                 SetStatus("Working copy unchanged. Archive kept as is.", Path.GetDirectoryName(copy));
@@ -127,7 +130,7 @@ public partial class MainWindow
                 : "";
             if (MessageBox.Show(this, $"Replace {file.Path} in {browser.Root.Name} with the edited copy?\n\n{copy}\n\nThe working copy stays on disk.{rebuildNotice}",
                 "Update archive", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                await ImportWorkingCopyAsync(file.Path, copy, nested);
+                await ImportWorkingCopyAsync(file.Path, copy, nested, edited);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Working copy", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
@@ -144,13 +147,20 @@ public partial class MainWindow
         return await SHA256.HashDataAsync(input);
     }
 
-    internal async Task ImportWorkingCopyAsync(string name, string path, bool nested)
+    internal async Task ImportWorkingCopyAsync(string name, string path, bool nested, byte[]? expectedDigest = null)
     {
         if (!CanChangeArchive || browser == null) return;
         var archive = browser.Archive;
         var item = archive.Items.SingleOrDefault(x => !x.IsFolder && x.Path == name)
             ?? throw new InvalidDataException("The selected entry is no longer available.");
         using var guard = File.OpenRead(path);
+        if (expectedDigest != null)
+        {
+            var latest = await SHA256.HashDataAsync(guard);
+            if (!expectedDigest.AsSpan().SequenceEqual(latest))
+                throw new IOException("The working copy changed after confirmation. The archive was left unchanged.");
+            if (browser?.Archive != archive || !CanChangeArchive) return;
+        }
         if (nested)
         {
             bool verified = false;

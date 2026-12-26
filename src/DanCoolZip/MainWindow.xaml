@@ -38,7 +38,7 @@
                                     <MenuItem Header="Split a file…" Click="SplitFileClick"/>
                                     <MenuItem Header="Join parts…" Click="JoinFileClick"/>
                                 </MenuItem>
-                                <MenuItem Header="Repair ZIP…" Click="RepairClick"/>
+                                <MenuItem Header="Repair archive…" Click="RepairClick"/>
                                 <MenuItem Header="Saved passwords…" Click="PasswordsClick"/>
                                 <MenuItem Header="Recover saved passwords…" Click="RecoverClick"/>
                                 <MenuItem x:Name="SaveCurrentItem" Header="Save this archive’s password…" Click="SaveCurrentClick"/>
@@ -101,7 +101,7 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,0">
                     <Button Content="Batch operations" Click="BatchClick" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
                     <Border Style="{StaticResource Rule}" Height="15"/>
-                    <Button Content="Repair ZIP" Click="RepairClick" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
+                    <Button Content="Repair archive" Click="RepairClick" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
                 </StackPanel>
             </StackPanel>
             <Grid x:Name="RecentPanel" Visibility="Collapsed" Grid.Row="1" MaxWidth="670" Margin="38,0,38,16">

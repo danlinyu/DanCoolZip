@@ -116,6 +116,26 @@ public static partial class ArchiveEngine
         return parts;
     }
 
+    private static ZipNames? ReadZipNames(FileInfo file, Stream original, int? codePage)
+    {
+        return ZipNames.Read(original, codePage, readDisks: ReadDisks);
+
+        ZipNames? ReadDisks(int disk)
+        {
+            if (!file.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) || disk == ushort.MaxValue) return null;
+            var parts = new FileInfo[disk + 1];
+            for (int i = 0; i < disk; i++)
+            {
+                parts[i] = new FileInfo(DiskName(file.FullName, i + 1));
+                if (!parts[i].Exists || parts[i].Length == 0)
+                    throw new InvalidDataException($"Missing or empty ZIP volume: {parts[i].Name}");
+            }
+            parts[disk] = file;
+            using var input = new VolumeStream(parts);
+            return ZipNames.Read(input, codePage, input.Offsets);
+        }
+    }
+
     private static SharpSevenZipExtractor? Reader(ArchiveIndex archive, string? password) =>
         archive.IsStream ? null : archive.Image != null ? ImageReader(archive.Image) :
         archive.ProtectedContainer != null ? ProtectedReader(archive.ProtectedContainer) :
@@ -169,6 +189,7 @@ public static partial class ArchiveEngine
             offsets = new long[streams.Length + 1];
             for (int i = 0; i < streams.Length; i++) offsets[i + 1] = checked(offsets[i] + streams[i].Length);
         }
+        internal long[] Offsets => offsets;
         public override bool CanRead => true;
         public override bool CanSeek => true;
         public override bool CanWrite => false;

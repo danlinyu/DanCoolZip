@@ -48,6 +48,7 @@ public sealed class ZipRepairTests : IDisposable
     }
     [Theory]
     [InlineData(12, "425a6839314159265359fc89191800000008003fe02000220d0c0832621e0def29c177245385090fc8919180")]
+    [InlineData(14, "090405005d0000800000188c82b6c411345c4ee7107de0fffd148000")] // Python ZIP_LZMA
     [InlineData(93, "28b52ffd2009490000313233343536373839")]
     [InlineData(95, "fd377a585a000004e6d6b4460200210116000000742fe5a301000831323334353637383900000000fa3919dfbbc95d99000121096c18c5d51fb6f37d010000000004595a")]
     public void RecoversExtendedMethodsAndSkipsDamagedRecords(ushort method, string hex)
@@ -70,7 +71,7 @@ public sealed class ZipRepairTests : IDisposable
                 w.Write((ushort)0);
                 w.Write(System.Text.Encoding.ASCII.GetBytes(name));
                 var payload = compressed.ToArray();
-                if (name == "bad") payload[0] ^= 1;
+                if (name == "bad") payload[method == 14 ? 2 : 0] ^= 1;
                 w.Write(payload);
             }
         }

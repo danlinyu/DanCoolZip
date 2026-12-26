@@ -28,8 +28,11 @@ public partial class BatchWindow : Window
     CancellationTokenSource? active;
     bool closing;
 
-    internal BatchWindow(IEnumerable<string> paths, string action = "Test")
+    readonly bool scanBeforeExtract;
+
+    internal BatchWindow(IEnumerable<string> paths, string action = "Test", bool scanBeforeExtract = false)
     {
+        this.scanBeforeExtract = scanBeforeExtract;
         InitializeComponent();
         Sources.ItemsSource = rows;
         Add(paths);
@@ -113,13 +116,21 @@ public partial class BatchWindow : Window
         }
     }
 
-    static string Process(string path, int action, string parent, string? password, CancellationToken token)
+    string Process(string path, int action, string parent, string? password, CancellationToken token)
     {
         var archive = ArchiveEngine.Open(path, password, token);
         try
         {
-            if (action == 1) return "Extracted to " + ArchiveEngine.Extract(archive, null, parent, password, null, token);
-            if (action == 0) { ArchiveEngine.Test(archive, password, null, token); return "Test passed"; }
+            if (action == 1)
+            {
+                if (scanBeforeExtract)
+                {
+                    var scan = ArchiveEngine.Scan(archive, password, null, token);
+                    if (scan.BlockedPath != null) return "Extraction blocked by antivirus. " + scan.BlockedPath;
+                }
+                return "Extracted to " + ArchiveEngine.Extract(archive, null, parent, password, null, token);
+            }
+            if (action == 0) { ArchiveEngine.Test(archive, password, null, token); return archive.MissingBhChecksums ? "Sizes match. No FilZip checksums." : "Test passed"; }
             var result = ArchiveEngine.Scan(archive, password, null, token);
             if (result.BlockedPath != null) return (result.BlockedByPolicy ? "Blocked by policy: " : "Threat detected: ") + result.BlockedPath;
             return result.FilesScanned == 0 ? "No nonempty files to scan" : $"No threats reported ({result.FilesScanned} files)";

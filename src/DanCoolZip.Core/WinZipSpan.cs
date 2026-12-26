@@ -5,8 +5,7 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    // Repackage a newly created classic ZIP. Keep all directory records on the final disk
-    // and leave local headers and data descriptors intact at disk boundaries.
+    // Repackage a newly created classic ZIP while preserving complete ZIP records.
     public static string CreateSpannedZip(string destination, IReadOnlyList<string> inputs,
         PackingLevel level, long volumeBytes, string? password = null, IProgress<ArchiveProgress>? progress = null,
         CancellationToken token = default, int? threads = null)
@@ -77,7 +76,7 @@ public static partial class ArchiveEngine
             BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i), checked((ushort)value));
         static void SetDword(byte[] bytes, int i, long value) =>
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(i), checked((uint)value));
-        static NotSupportedException TooLarge() => new("Use numbered parts for ZIP64 archives or a directory larger than one volume.");
+        static NotSupportedException TooLarge() => new("Use numbered parts for ZIP64 archives or ZIP records larger than one volume.");
 
         using var input = File.OpenRead(whole);
         if (input.Length >= uint.MaxValue - 4) throw TooLarge();
@@ -88,7 +87,7 @@ public static partial class ArchiveEngine
         long start = Dword(end, 16);
         long tail = input.Length - start;
         if (Dword(end, 0) != 0x06054b50 || Dword(end, 4) != 0 || Word(end, 20) != 0 ||
-            count == ushort.MaxValue || count != Word(end, 8) || tail != Dword(end, 12) + 22L || tail > limit)
+            count == ushort.MaxValue || count != Word(end, 8) || tail != Dword(end, 12) + 22L)
             throw TooLarge();
 
         var records = new List<(long Local, long Directory, long Packed)>();
@@ -154,19 +153,30 @@ public static partial class ArchiveEngine
                 Copy(descriptor);
             }
 
-            Fit(tail);
-            long directoryOffset = output.Position;
+            long directoryOffset = 0;
+            int directoryDisk = disk;
+            int entriesOnDisk = 0;
+            int entryDisk = -1;
             for (int i = 0; i < count; i++)
             {
-                var location = locations[input.Position];
+                long position = input.Position;
+                var location = locations[position];
                 input.ReadExactly(header);
+                int extra = Word(header, 28) + Word(header, 30) + Word(header, 32);
+                Fit(46L + extra);
+                if (i == 0) { directoryDisk = disk; directoryOffset = output.Position; }
+                if (entryDisk != disk) { entryDisk = disk; entriesOnDisk = 0; }
+                entriesOnDisk++;
                 SetWord(header, 34, location.Disk);
                 SetDword(header, 42, location.Offset);
                 output.Write(header);
-                Copy(Word(header, 28) + Word(header, 30) + Word(header, 32));
+                Copy(extra);
             }
+            Fit(end.Length);
+            if (count == 0) { directoryDisk = disk; directoryOffset = output.Position; }
             SetWord(end, 4, disk);
-            SetWord(end, 6, disk);
+            SetWord(end, 6, directoryDisk);
+            SetWord(end, 8, entryDisk == disk ? entriesOnDisk : 0);
             SetDword(end, 16, directoryOffset);
             output.Write(end);
             return disk + 1;

@@ -24,7 +24,8 @@ internal sealed class ZipNames
         return Read(input, requested);
     }
 
-    internal static ZipNames? Read(Stream input, int? requested)
+    internal static ZipNames? Read(Stream input, int? requested, long[]? diskOffsets = null,
+        Func<int, ZipNames?>? readDisks = null)
     {
         if (input.Length < 22) return null;
         bool startsWithZip = input.ReadByte() == 'P' && input.ReadByte() == 'K';
@@ -35,14 +36,17 @@ internal sealed class ZipNames
         int end = tail.AsSpan().LastIndexOf("PK\x05\x06"u8);
         if (end < 0 || end > length - 22) return null;
         var eocd = tail.AsSpan(end);
-        // A traditional split ZIP can keep the entire central directory on its final disk.
         int disk = BinaryPrimitives.ReadUInt16LittleEndian(eocd[4..]);
-        if (disk == 0 && !startsWithZip || disk != BinaryPrimitives.ReadUInt16LittleEndian(eocd[6..]) ||
+        int directoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(eocd[6..]);
+        if (disk == 0 && !startsWithZip || directoryDisk > disk ||
             BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]) != eocd.Length - 22) return null;
+        if (disk != 0 && diskOffsets == null) return readDisks?.Invoke(disk);
+        if (disk != 0 && diskOffsets?.Length != disk + 2) return null;
         long count = BinaryPrimitives.ReadUInt16LittleEndian(eocd[10..]);
         long offset = BinaryPrimitives.ReadUInt32LittleEndian(eocd[16..]);
         if (count == ushort.MaxValue || offset == uint.MaxValue || BinaryPrimitives.ReadUInt32LittleEndian(eocd[12..]) == uint.MaxValue)
         {
+            if (disk != 0) return null;
             long endPosition = input.Length - length + end;
             if (endPosition < 20) return null;
             Span<byte> locator = stackalloc byte[20];
@@ -65,6 +69,11 @@ internal sealed class ZipNames
             if (total > int.MaxValue || start >= (ulong)input.Length) return null;
             count = (long)total;
             offset = (long)start;
+        }
+        if (diskOffsets != null && disk != 0)
+        {
+            if (offset >= diskOffsets[directoryDisk + 1] - diskOffsets[directoryDisk]) return null;
+            offset = checked(diskOffsets[directoryDisk] + offset);
         }
         if (offset >= input.Length) return null;
         input.Position = offset;

@@ -74,38 +74,42 @@ public partial class MainWindow
     {
         if (browser == null || blocked || job != null) return;
         var archive = browser.Archive;
-        if (Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false, Item: { } item } node ||
-            item.Size > ArchiveEngine.PreviewLimit || archive.IsSplit || node.Name.Length > 255)
+        var nodes = Files.SelectedItems.Cast<Node>().ToArray();
+        if (nodes.Length == 0 || nodes.Length > 4096 || archive.IsSplit ||
+            nodes.Any(n => n.IsFolder || n.Item == null || n.Item.Size < 0 || n.Item.Size > ArchiveEngine.PreviewLimit) ||
+            nodes.Sum(n => n.Item!.Size) > ArchiveEngine.PreviewLimit)
         {
-            SetStatus("Ctrl+drag supports one file up to 16 MiB from a single archive. Release Ctrl to use ordinary drag.");
+            SetStatus("Ctrl+drag supports files totaling up to 16 MiB from a single archive. Release Ctrl for ordinary drag.");
             return;
         }
-        byte[]? bytes = null;
-        await RunAsync("Preparing file in memory", archive.FilePath, password, (key, _, token) =>
-        {
-            using var guard = File.OpenRead(archive.FilePath);
-            // Virtual files cannot carry the original Zone.Identifier alternate data stream.
-            try
-            {
-                using var zone = File.OpenRead(archive.FilePath + ":Zone.Identifier");
-                return () => SetStatus("Release Ctrl and drag again to preserve the download information.");
-            }
-            catch (FileNotFoundException) { }
-            var contents = ArchiveEngine.Preview(archive, item.Id, key, token);
-            return () => bytes = contents;
-        });
-        if (bytes == null) return;
+        var files = new List<(string Name, byte[] Bytes)>();
         try
         {
-            if (Mouse.LeftButton != MouseButtonState.Pressed || blocked || browser?.Archive != archive) return;
+            await RunAsync("Preparing files in memory", archive.FilePath, password, (key, _, token) =>
+            {
+                // RunAsync can retry after a password prompt in a mixed archive.
+                foreach (var partial in files) System.Security.Cryptography.CryptographicOperations.ZeroMemory(partial.Bytes);
+                files.Clear();
+                using var guard = File.OpenRead(archive.FilePath);
+                try
+                {
+                    using var zone = File.OpenRead(archive.FilePath + ":Zone.Identifier");
+                    return () => SetStatus("Release Ctrl and drag again to preserve the download information.");
+                }
+                catch (FileNotFoundException) { }
+                foreach (var node in nodes)
+                    files.Add((node.Name, ArchiveEngine.Preview(archive, node.Item!.Id, key, token)));
+                return () => { };
+            });
+            if (files.Count != nodes.Length || Mouse.LeftButton != MouseButtonState.Pressed || blocked || browser?.Archive != archive) return;
             draggingOut = true;
-            if (!VirtualFile.Drag(node.Name, bytes)) SetStatus("No file copied. For other apps, drag without Ctrl.");
+            if (!VirtualFile.Drag(files)) SetStatus("No file copied. For other apps, drag without Ctrl.");
         }
         catch (Exception ex) { SetStatus(ex.Message); }
         finally
         {
             draggingOut = false;
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            foreach (var file in files) System.Security.Cryptography.CryptographicOperations.ZeroMemory(file.Bytes);
         }
     }
 
@@ -129,7 +133,7 @@ public partial class MainWindow
             Files.SelectedItems.Count != 1) return;
         var files = await ExportSelectionAsync();
         if (files.Length != 1) return;
-        var child = new MainWindow(false, files[0]) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var child = new MainWindow(false, files[0], preferences) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         child.Show();
         await child.OpenAsync(files[0]);
         if (child.browser == null) child.Close();
@@ -137,7 +141,7 @@ public partial class MainWindow
 
     void ShowBatch(IEnumerable<string> files, string action = "Test")
     {
-        if (job == null) new BatchWindow(files, action) { Owner = this }.ShowDialog();
+        if (job == null) new BatchWindow(files, action, preferences.ScanOnOpen) { Owner = this }.ShowDialog();
     }
 
     void BatchClick(object sender, RoutedEventArgs e) => ShowBatch(browser == null ? [] : [browser.Archive.FilePath]);

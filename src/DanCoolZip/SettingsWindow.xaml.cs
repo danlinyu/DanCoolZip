@@ -24,6 +24,7 @@ public partial class SettingsWindow : Window
     {
         AccentChoice.SelectedItem = value.Accent;
         Remember.IsChecked = value.RememberRecent;
+        ScanOnOpen.IsChecked = value.ScanOnOpen;
         Smart.IsChecked = value.SmartExtract;
         Backup.IsChecked = value.BackupZip;
         Recycle.IsChecked = value.RecycleZipBackup;
@@ -45,6 +46,7 @@ public partial class SettingsWindow : Window
         {
             Accent = (string)AccentChoice.SelectedItem,
             RememberRecent = Remember.IsChecked == true,
+            ScanOnOpen = ScanOnOpen.IsChecked == true,
             SmartExtract = Smart.IsChecked == true,
             BackupZip = Backup.IsChecked == true,
             RecycleZipBackup = Backup.IsChecked == true && Recycle.IsChecked == true,

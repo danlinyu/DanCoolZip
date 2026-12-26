@@ -98,7 +98,7 @@ public static partial class ArchiveEngine
             var items = new List<ArchiveItem>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var encoding = unlocked == null && container == null && reader.Format == InArchiveFormat.Zip ? ZipNames.Read(guard, codePage) : null;
+            var encoding = unlocked == null && container == null && reader.Format == InArchiveFormat.Zip ? ReadZipNames(file, guard, codePage) : null;
             foreach (var entry in reader.ArchiveFileData)
             {
                 token.ThrowIfCancellationRequested();

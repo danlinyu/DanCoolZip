@@ -113,4 +113,130 @@ public sealed class BhTests : IDisposable
         Assert.Throws<OperationCanceledException>(() => ArchiveEngine.ConvertLegacy(input, output, new CancellationToken(true)));
         Assert.False(File.Exists(output));
     }
+
+    // PACL 7 -cb and FilZip 3.06 Maximum. Each compressed 60 copies of the same line.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OriginalBhWritersRestoreExactBytes(bool filZip)
+    {
+        var path = Path.Combine(root.FullName, "original.bh");
+        byte[] data = Convert.FromHexString(filZip
+            ? "42480507350025D50001084D159A5D21000000B00400000000000020000000000010000000626874" +
+            "6573742F736D616C6C2E7478747349CC73CECFCF89CA2C5070F25028492D2EE1E57219151B151B15" +
+            "1B151B846200"
+            : "424805072E0025D80C020CD5149A5D58000000B0040000D3AF5BC320000000000009000000736D61" +
+            "6C6C2E747874425A68393141592653590CA12E7C0000D1D780001240001C4000102225CC00200070" +
+            "50D34C0009AAA4308CD349A50F2866871435A1DD0DA86F43BA1FA871439A19A18A1A50C50CD0CD0F" +
+            "286287F1772453850900CA12E7C0");
+        File.WriteAllBytes(path, data);
+        using (var archive = ArchiveEngine.Open(path))
+        {
+            var item = Assert.Single(archive.Items);
+            Assert.Equal(filZip ? "bhtest/small.txt" : "small.txt", item.Path);
+            Assert.Equal(filZip, archive.MissingBhChecksums);
+            Assert.False(item.Encrypted);
+            Assert.Equal(SmallInput(), ArchiveEngine.Preview(archive, item.Id));
+            ArchiveEngine.Test(archive);
+        }
+        data[19]++;
+        File.WriteAllBytes(path, data);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+    }
+
+    static byte[] SmallInput() => System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat("DanCoolZip BH test\r\n", 60)));
+
+    [Fact]
+    public void PowerArchiverProtectedBzip2RequiresTheKnownPassword()
+    {
+        // PACL 7 -a -cb -sPACLsample on the same disposable input.
+        string path = Path.Combine(root.FullName, "protected.bh");
+        File.WriteAllBytes(path, Convert.FromHexString(
+            "424805072E0025D80C030CD5149A5D64000000B0040000D3AF5BC320000000000009000000736D61" +
+            "6C6C2E747874137703836EB698CC69D76B6870C9D52C8638C3E2F22A7AF3A395D1C478A5C8C92AD4" +
+            "827838C9C2FBC6D897D06F073849A57C789D76581C7005418438BAA5B92FA9FCE3FEB76EED5A48AF" +
+            "B983ED55234BFBE923750DE3239642808A19DE94A68D1DA46ED7"));
+        Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(path));
+        Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(path, "another"));
+        using var archive = ArchiveEngine.Open(path, "PACLsample");
+        Assert.True(Assert.Single(archive.Items).Encrypted);
+        Assert.Equal(SmallInput(), ArchiveEngine.Preview(archive, 0, "PACLsample"));
+        Assert.False(archive.MissingBhChecksums);
+    }
+
+    [Theory]
+    [InlineData(PackingLevel.Store, 0)]
+    [InlineData(PackingLevel.Fast, 8)]
+    [InlineData(PackingLevel.Normal, 8)]
+    [InlineData(PackingLevel.Maximum, 12)]
+    public void BhWriterPreservesDirectoriesAndFileBytes(PackingLevel level, int method)
+    {
+        string folder = root.CreateSubdirectory("文档").FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "empty"));
+        File.WriteAllBytes(Path.Combine(folder, "hello.txt"), SmallInput());
+        File.WriteAllBytes(Path.Combine(folder, "tiny"), [0xFF]);
+        File.WriteAllBytes(Path.Combine(folder, "zero"), []);
+        var path = Path.Combine(root.FullName, "archive.bh");
+        ArchiveEngine.Create(path, [folder], ArchiveKind.Bh, level);
+        var methods = ArchiveEngine.InspectBhMethods(path);
+        Assert.Equal(3, methods.Values.Sum());
+        Assert.Equal(method == 0 ? 3 : 1, methods[method]);
+        using var archive = ArchiveEngine.Open(path);
+        Assert.False(archive.MissingBhChecksums);
+        string dest = ArchiveEngine.Extract(archive, null, root.FullName, preserveTree: true);
+        Assert.True(Directory.Exists(Path.Combine(dest, "文档", "empty")));
+        Assert.Equal(SmallInput(), File.ReadAllBytes(Path.Combine(dest, "文档", "hello.txt")));
+        Assert.Equal([0xff], File.ReadAllBytes(Path.Combine(dest, "文档", "tiny")));
+        Assert.Empty(File.ReadAllBytes(Path.Combine(dest, "文档", "zero")));
+        Assert.Throws<IOException>(() => ArchiveEngine.Create(path, [folder], ArchiveKind.Bh, level));
+    }
+
+    [Fact]
+    public void BhCreationRejectsPasswordAndOversizedNamesWithoutPublishing()
+    {
+        var input = Path.Combine(root.FullName, new string('文', 87));
+        var dest = Path.Combine(root.FullName, "invalid.bh");
+        File.WriteAllBytes(input, [42]);
+        Assert.Throws<ArgumentException>(() => ArchiveEngine.Create(dest, [input], ArchiveKind.Bh, PackingLevel.Normal, "sample"));
+        Assert.Throws<IOException>(() => ArchiveEngine.Create(dest, [input], ArchiveKind.Bh, PackingLevel.Normal));
+        Assert.Equal([input], Directory.GetFileSystemEntries(root.FullName));
+    }
+
+    [Fact]
+    public void RepairRecoversOnlyCheckedRecordsAndStopsAtTruncation()
+    {
+        string path = Path.Combine(root.FullName, "broken.bh");
+        string dest = Path.Combine(root.FullName, "kept.zip");
+        var bad = Record("bad"u8.ToArray());
+        bad[23] ^= 1;
+        byte[] data = [.. Record("one"u8.ToArray()), .. bad, .. Record("unknown"u8.ToArray(), 99),
+            .. Record("two"u8.ToArray(), 8), .. Record("cut"u8.ToArray())[..^2]];
+        File.WriteAllBytes(path, data);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+        var result = ArchiveEngine.RepairToZip(path, dest);
+        Assert.Equal((2, 3), (result.Recovered, result.Skipped));
+        Assert.Equal(data, File.ReadAllBytes(path));
+        using var archive = ArchiveEngine.Open(dest);
+        Assert.Equal(["one", "two"], archive.Items.Select(item => item.Path));
+        foreach (var item in archive.Items) Assert.Equal("123456789"u8.ToArray(), ArchiveEngine.Preview(archive, item.Id));
+        Assert.Throws<IOException>(() => ArchiveEngine.RepairToZip(path, dest));
+    }
+
+    [Fact]
+    public void ZeroChecksumIsNotAGeneralExemption()
+    {
+        var path = Path.Combine(root.FullName, "not-filzip.bh");
+        var data = Record("name.txt"u8.ToArray(), 8);
+        Array.Clear(data, 23, 4);
+        File.WriteAllBytes(path, data);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+        data[9] = 1;
+        Array.Resize(ref data, data.Length + 1);
+        data[15] = 12;
+        File.WriteAllBytes(path, data);
+        Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(path));
+        var dest = Path.Combine(root.FullName, "bad.zip");
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.RepairToZip(path, dest));
+        Assert.False(File.Exists(dest));
+    }
 }

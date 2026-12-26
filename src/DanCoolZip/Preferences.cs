@@ -11,6 +11,7 @@ internal sealed record Preferences
 {
     public string Accent { get; init; } = "Blue";
     public bool RememberRecent { get; init; } = true;
+    public bool ScanOnOpen { get; init; }
     public bool SmartExtract { get; init; }
     public bool BackupZip { get; init; }
     public bool RecycleZipBackup { get; init; }

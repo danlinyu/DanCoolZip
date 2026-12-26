@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using DanCoolZip.Core;
 using System.Runtime.InteropServices;
 using ComDataObject = System.Runtime.InteropServices.ComTypes.IDataObject;
 
@@ -32,19 +34,28 @@ static partial class Program
         SHCreateItemFromParsingName(folder.FullName, 0, typeof(IShellItem).GUID, out var item);
         var handler = new Guid("3981E225-F559-11D3-8E3A-00C04F6837D5");
         item.BindToHandler(0, handler, typeof(IDropTarget).GUID, out var target);
-        var data = VirtualFile.Create(name, bytes);
+        var expected = new (string Name, byte[] Bytes)[] { (name, bytes), ("空.txt", []), ("second.bin", [0, 1, 255]) };
+        string zipPath = Path.Combine(root, "virtual-source.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            foreach (var file in expected)
+                using (var stream = zip.CreateEntry(file.Name).Open()) stream.Write(file.Bytes);
+        using var archive = ArchiveEngine.Open(zipPath);
+        var files = archive.Items.Select(entry => (entry.Path, ArchiveEngine.Preview(archive, entry.Id))).ToArray();
+        var data = VirtualFile.Create(files);
         try
         {
             uint effect = 1;
             target.DragEnter(data, 1, 0, ref effect);
             if (effect != 1) { target.DragLeave(); throw new IOException("Windows refused the virtual file."); }
             target.Drop(data, 0, 0, ref effect);
-            Check(effect == 1 && File.ReadAllBytes(Path.Combine(folder.FullName, name)).SequenceEqual(bytes),
-                "Windows folder accepts the virtual file with its Unicode name and exact bytes");
+            Check(effect == 1 && File.ReadAllBytes(Path.Combine(folder.FullName, name)).SequenceEqual(bytes) &&
+                File.ReadAllBytes(Path.Combine(folder.FullName, "空.txt")).Length == 0 &&
+                File.ReadAllBytes(Path.Combine(folder.FullName, "second.bin")).SequenceEqual(new byte[] { 0, 1, 255 }),
+                "Windows folder accepts multiple virtual files with Unicode names and exact bytes");
         }
         finally
         {
-            Marshal.ReleaseComObject(data);
+            ((IDisposable)data).Dispose();
             Marshal.ReleaseComObject(target);
             Marshal.ReleaseComObject(item);
         }

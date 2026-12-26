@@ -119,6 +119,7 @@ internal static class ExplorerIntegration
             Verb("04Test", "Test archive", "--test", archiveFilter);
             Verb("05Scan", "Scan archive", "--scan", archiveFilter);
             Verb("06Repair", "Repair ZIP archive", "--repair", "System.FileExtension:=\".zip\" OR System.FileExtension:=\".zipx\"");
+            Verb("06RepairBh", "Recover BH files to ZIP", "--repair", "System.FileExtension:=\".bh\"");
             Verb("09SplitFile", "Split file", "--split-file");
             Verb("10JoinFile", "Join parts", "--join-file", "System.FileExtension:=\".001\"");
         }

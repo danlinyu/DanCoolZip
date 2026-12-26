@@ -107,13 +107,7 @@ public partial class MainWindow
     }
 
     internal Task OpenRevisionAsync(string[] paths, int number) =>
-        RunAsync("Reading backup version", paths[0], password, (key, _, token) =>
-        {
-            var selection = new Browser(ArchiveEngine.OpenZpaqRevision(paths, number, token, key));
-            return () =>
-            {
-                Display(selection, key);
-                SetStatus($"ZPAQ version {number} · Select files to extract.");
-            };
-        });
+        RunAsync("Reading backup version", paths[0], password, (key, progress, token) =>
+            PrepareView(ArchiveEngine.OpenZpaqRevision(paths, number, token, key), key, progress, token,
+                $"ZPAQ version {number} · Select files to extract."));
 }

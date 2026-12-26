@@ -42,7 +42,7 @@ public partial class MainWindow
             case "--extract": await ExtractToAsync(Path.GetDirectoryName(browser.Archive.FilePath)!); break;
             case "--smart": await ExtractToAsync(Path.GetDirectoryName(browser.Archive.FilePath)!, true); break;
             case "--test": await TestAsync(); break;
-            case "--scan": await ScanAsync(); break;
+            case "--scan" when !preferences.ScanOnOpen: await ScanAsync(); break;
         }
     }
 
@@ -126,8 +126,8 @@ public partial class MainWindow
 
     private async void RepairClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Choose a damaged ZIP", Filter = "ZIP and ZIPX archives|*.zip;*.zipx|All files|*.*" };
-        if (browser?.Archive is { Format: "ZIP", IsSplit: false } archive)
+        var dialog = new OpenFileDialog { Title = "Choose a damaged archive", Filter = "ZIP, ZIPX and BH archives|*.zip;*.zipx;*.bh|All files|*.*" };
+        if (browser?.Archive is { Format: "ZIP" or "BH", IsSplit: false } archive)
             dialog.FileName = archive.FilePath;
         if (dialog.ShowDialog(this) == true) await ChooseRepairAsync(dialog.FileName);
     }
@@ -148,7 +148,7 @@ public partial class MainWindow
         {
             if (File.Exists(dialog.FileName))
             {
-                MessageBox.Show(this, "Choose a new file name. Repair keeps existing files intact.", "Repair ZIP");
+                MessageBox.Show(this, "Choose a new file name. Repair keeps existing files intact.", "Repair archive");
                 continue;
             }
             await RepairAsync(source, dialog.FileName);
@@ -157,16 +157,12 @@ public partial class MainWindow
     }
 
     internal Task RepairAsync(string source, string destination) =>
-        RunAsync("Repairing ZIP", source, null, (_, progress, token) =>
+        RunAsync("Recovering files", source, null, (_, progress, token) =>
         {
-            var result = ArchiveEngine.RepairZip(source, destination, progress, token);
-            var restored = new Browser(ArchiveEngine.Open(result.FilePath));
-            return () =>
-            {
-                Display(restored, null);
-                SetStatus($"Recovered {result.Recovered:N0} files. Skipped {result.Skipped:N0} entries. Original unchanged.",
-                    Path.GetDirectoryName(result.FilePath));
-            };
+            var result = ArchiveEngine.RepairToZip(source, destination, progress, token);
+            var message = $"Recovered {result.Recovered:N0} files. Skipped {result.Skipped:N0} entries. Original unchanged.";
+            return PrepareView(ArchiveEngine.Open(result.FilePath, token: token), null, progress, token,
+                message, Path.GetDirectoryName(result.FilePath));
         });
 
     private async void ScanClick(object sender, RoutedEventArgs e) => await ScanAsync();
@@ -182,18 +178,29 @@ public partial class MainWindow
             {
                 if (result.BlockedPath == null)
                 {
-                    SetStatus(result.FilesScanned == 0 ? "No nonempty files to scan." :
-                        $"Scanned {result.FilesScanned:N0} files. Windows reported no threats.");
+                    SetStatus(ScanSummary(result));
                     return;
                 }
-                blocked = true;
-                AddButton.IsEnabled = GalleryButton.IsEnabled = PreviewButton.IsEnabled = false;
-                SetPreview(false);
-                RefreshSelection();
-                var reason = result.BlockedByPolicy ? "Windows policy blocked this file." : "Your antivirus flagged this file.";
-                MessageBox.Show(this, $"{reason}\n\n{result.BlockedPath}\n\nScanning stopped. Preview, editing and extraction are disabled for this archive.",
-                    "Archive blocked", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ReportBlocked(archive.FilePath, result);
             };
         });
+    }
+
+    static string ScanSummary(ScanResult result) => result.FilesScanned == 0 ? "No nonempty files to scan." :
+        $"Windows antivirus scanned {result.FilesScanned:N0} {(result.FilesScanned == 1 ? "file" : "files")} and reported no threats.";
+
+    void ReportBlocked(string path, ScanResult result)
+    {
+        bool same = string.Equals(browser?.Archive.FilePath, path, StringComparison.OrdinalIgnoreCase);
+        if (same)
+        {
+            blocked = true;
+            AddButton.IsEnabled = GalleryButton.IsEnabled = PreviewButton.IsEnabled = false;
+            SetPreview(false);
+            RefreshSelection();
+        }
+        string reason = result.BlockedByPolicy ? "Windows policy blocked this file." : "Your antivirus flagged this file.";
+        string action = same ? "Preview, editing and extraction are disabled for this archive." : "DanCoolZip did not open this archive.";
+        MessageBox.Show(this, $"{reason}\n\n{result.BlockedPath}\n\n{action}", "Archive blocked", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 }

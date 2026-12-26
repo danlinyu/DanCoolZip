@@ -144,7 +144,8 @@ public partial class MainWindow
         return RunAsync("Testing archive", archive.FilePath, password, (key, progress, token) =>
         {
             ArchiveEngine.Test(archive, key, progress, token);
-            return () => SetStatus("Archive test passed. No errors found.");
+            return () => SetStatus(archive.MissingBhChecksums
+                ? "Decoded sizes match. FilZip omitted checksums." : "Archive test passed. No errors found.");
         });
     }
 

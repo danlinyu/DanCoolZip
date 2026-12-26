@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -13,6 +14,26 @@ static partial class Program
         var root = temp.CreateSubdirectory("Tasks").FullName;
         var sample = Path.Combine(root, "Daily notes.txt");
         File.WriteAllText(sample, "original");
+        var monitor = new WorkingCopyDialog(main, sample, SHA256.HashData(File.ReadAllBytes(sample)));
+        Show(monitor);
+        await Task.Delay(1400);
+        var continueButton = monitor.ContinueButton;
+        await Capture(monitor, "working-copy");
+        Check(!continueButton.IsEnabled, "Monitor waits for a saved change");
+        var replacement = sample + ".new";
+        File.WriteAllText(replacement, "edited");
+        File.Move(replacement, sample, true);
+        await WaitFor(() => continueButton.IsEnabled);
+        Check(continueButton.IsEnabled, "Monitor detects stable rename-on-save");
+        using (var locked = new FileStream(sample, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await WaitFor(() => !continueButton.IsEnabled);
+            Check(!continueButton.IsEnabled, "Monitor retries a locked file");
+        }
+        await WaitFor(() => continueButton.IsEnabled);
+        Check(continueButton.IsEnabled, "Monitor recovers after lock release");
+        monitor.Close();
+        File.WriteAllText(sample, "original");
         var create = new CreateWindow([sample]);
         Show(create);
         Check(create.Format.Items.Count == ArchiveFormats.Suffixes.Length, "All writers in the format picker");
@@ -24,6 +45,9 @@ static partial class Program
                 create.Split.IsEnabled == ArchiveFormats.SupportsSplit(format) &&
                 CommandLine.OutputFormat("test" + ArchiveFormats.Suffixes[(int)format]) == format, "Options for " + format);
         }
+        create.Format.SelectedIndex = (int)ArchiveKind.Bh;
+        Check(!create.Threads.IsEnabled && create.SplitNote.Text.Contains("BZip2"), "BH writer describes the Maximum setting");
+        await Capture(create, "create-bh");
         create.Format.SelectedIndex = (int)ArchiveKind.Zip;
         create.Protect.IsChecked = true;
         Check(create.Remember.IsVisible && create.Remember.IsChecked == false, "Saving a new archive password is opt-in");
@@ -39,7 +63,7 @@ static partial class Program
         await Capture(create, "create-winzip");
         create.Close();
 
-        var preferences = new Preferences { DefaultFormat = ArchiveKind.Tgz, BackupZip = true, RecycleZipBackup = true, Threads = 3, Accent = "Teal", SmartExtract = true };
+        var preferences = new Preferences { DefaultFormat = ArchiveKind.Tgz, BackupZip = true, RecycleZipBackup = true, Threads = 3, Accent = "Teal", SmartExtract = true, ScanOnOpen = true };
         var prefs = Path.Combine(root, "prefs.json");
         preferences.Write(prefs);
         Check(Preferences.Read(prefs) == preferences, "Export and import settings");
@@ -49,7 +73,7 @@ static partial class Program
         var settings = new SettingsWindow(preferences);
         Show(settings);
         await Capture(settings, "settings");
-        Check(settings.Smart.IsChecked == true && settings.Backup.IsChecked == true && settings.Recycle.IsChecked == true && settings.Threads.Text == "3" &&
+        Check(settings.ScanOnOpen.IsChecked == true && settings.Smart.IsChecked == true && settings.Backup.IsChecked == true && settings.Recycle.IsChecked == true && settings.Threads.Text == "3" &&
             settings.Format.SelectedIndex == (int)ArchiveKind.Tgz, "Settings controls reflect saved choices");
         settings.Close();
 
@@ -99,7 +123,12 @@ static partial class Program
         string copy = Path.Combine(root, "working.zip");
         File.Copy(zip, copy);
         using (var child = ArchiveEngine.Open(copy)) ArchiveEngine.RenameZip(child, "Daily notes.txt", "Changed.txt");
-        await main.ImportWorkingCopyAsync(Path.GetFileName(zip), copy, true);
+        var before = File.ReadAllBytes(outer);
+        bool refused = false;
+        try { await main.ImportWorkingCopyAsync(Path.GetFileName(zip), copy, true, SHA256.HashData(File.ReadAllBytes(zip))); }
+        catch (IOException) { refused = true; }
+        Check(refused && before.SequenceEqual(File.ReadAllBytes(outer)), "Reject a working copy changed after confirmation");
+        await main.ImportWorkingCopyAsync(Path.GetFileName(zip), copy, true, SHA256.HashData(File.ReadAllBytes(copy)));
         using (var updated = ArchiveEngine.Open(outer))
             Check(ArchiveEngine.Preview(updated, 0).SequenceEqual(File.ReadAllBytes(copy)), "Changed nested ZIP is saved to its parent");
         string sevenParent = Path.Combine(root, "nested-parent.7z");
@@ -124,15 +153,17 @@ static partial class Program
         Click(main.ToolsButton);
         Check(main.EditMenu.IsEnabled && main.ProtectItem.IsEnabled && !main.ArchiveCommentItem.IsEnabled, "7z exposes supported edit commands");
         main.ToolsMenu.IsOpen = false;
-        var nested = new MainWindow(false, zip);
+        var nested = new MainWindow(false, zip, preferences);
         Show(nested);
         await nested.OpenAsync(zip);
+        Check(!new Preferences().ScanOnOpen && nested.Status.Text.Contains("Windows antivirus scanned 1 file"),
+            "Optional antivirus scan completes before browsing a nested ZIP");
         Click(nested.ToolsButton);
         Check(!nested.EditMenu.IsEnabled && !nested.SmartItem.IsEnabled && !nested.AddButton.IsEnabled, "Nested copy cannot be edited in place");
         nested.ToolsMenu.IsOpen = false;
         nested.Close();
 
-        var batch = new BatchWindow([zip, seven, zip]);
+        var batch = new BatchWindow([zip, seven, zip], scanBeforeExtract: true);
         Show(batch);
         Check(batch.Sources.Items.Count == 2, "Batch removes repeated archive paths");
         Click(batch.Run);

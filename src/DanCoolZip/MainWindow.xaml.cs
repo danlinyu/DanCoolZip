@@ -31,10 +31,11 @@ public partial class MainWindow : Window
 
     readonly string? nestedFile;
 
-    internal MainWindow(bool remember, string? nestedFile = null)
+    internal MainWindow(bool remember, string? nestedFile = null, Preferences? options = null)
     {
         this.nestedFile = nestedFile;
-        if (!remember && nestedFile == null) preferences = new Preferences();
+        if (options != null) preferences = options;
+        else if (!remember && nestedFile == null) preferences = new Preferences();
         recent = new RecentArchives(remember);
         preferences.ApplyAccent();
         InitializeComponent();
@@ -155,26 +156,41 @@ public partial class MainWindow : Window
             await OpenZpaqSetAsync(choose.FileNames.Order(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
-    private Task OpenZpaqSetAsync(string[] parts, string? knownPassword = null) => RunAsync("Reading ZPAQ volumes", parts[0], knownPassword, (key, _, token) =>
-    {
-        var result = new Browser(ArchiveEngine.OpenZpaqParts(parts, token, key));
-        return () =>
-        {
-            Display(result, key);
-            SetStatus($"Showing the latest files from {parts.Length} selected volumes. Check that you included the last update.");
-        };
-    });
+    private Task OpenZpaqSetAsync(string[] parts, string? knownPassword = null) =>
+        RunAsync("Reading ZPAQ volumes", parts[0], knownPassword, (key, progress, token) =>
+            PrepareView(ArchiveEngine.OpenZpaqParts(parts, token, key), key, progress, token,
+                $"Showing the latest files from {parts.Length} selected volumes. Check that you included the last update."));
 
-    internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null) => RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
+    internal Task OpenAsync(string file, int? codePage = null, string? knownPassword = null) =>
+        RunAsync("Opening archive", file, knownPassword, (key, progress, token) =>
+            PrepareView(ArchiveEngine.Open(file, key, token, codePage), key, progress, token));
+
+    Action PrepareView(ArchiveIndex archive, string? key, IProgress<ArchiveProgress> progress,
+        CancellationToken token, string? notice = null, string? resultFolder = null)
     {
-        var result = new Browser(ArchiveEngine.Open(file, key, token, codePage));
-        if (token.IsCancellationRequested)
+        try
         {
-            result.Archive.Dispose();
+            if (preferences.ScanOnOpen)
+            {
+                progress.Report(new("Scanning with Windows antivirus"));
+                var scan = ArchiveEngine.Scan(archive, key, progress, token);
+                if (scan.BlockedPath != null)
+                {
+                    archive.Dispose();
+                    return () => ReportBlocked(archive.FilePath, scan);
+                }
+                notice ??= ScanSummary(scan);
+            }
             token.ThrowIfCancellationRequested();
+            var view = new Browser(archive);
+            return () =>
+            {
+                Display(view, key);
+                if (notice != null && !archive.MissingBhChecksums) SetStatus(notice, resultFolder);
+            };
         }
-        return () => Display(result, key);
-    });
+        catch { archive.Dispose(); throw; }
+    }
 
     void Display(Browser next, string? key, string folder = "")
     {
@@ -202,6 +218,7 @@ public partial class MainWindow : Window
         Ratio.ToolTip = next.Size == 0 ? "Empty" : $"{1.0 - next.Archive.Length / (double)next.Size:P1} space saved";
         Totals.Text = $"{next.FileCount:N0} {(next.FileCount == 1 ? "file" : "files")}    {next.FolderCount:N0} {(next.FolderCount == 1 ? "folder" : "folders")}";
         Navigate(next.Folder(folder), false);
+        if (next.Archive.MissingBhChecksums) SetStatus("FilZip omitted checksums. Only decoding and sizes can be checked.");
         if (next.Archive.ZpaqVolumes == null) SaveRecent(next.Archive.FilePath);
         Files.Focus();
     }

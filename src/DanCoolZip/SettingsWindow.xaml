@@ -14,6 +14,8 @@
                 <Border Height="1" Background="{StaticResource Line}" Margin="0,20"/>
                 <TextBlock Text="Archive behavior" Style="{StaticResource Heading}" Margin="0,0,0,12"/>
                 <CheckBox x:Name="Remember" Content="Remember recent archives" Margin="0,0,0,12"/>
+                <CheckBox x:Name="ScanOnOpen" Content="Scan before opening archives or extracting in batches" Margin="0,0,0,4"/>
+                <TextBlock Text="Windows antivirus reads each file. If the scan fails, the operation stops." Style="{StaticResource Hint}" Margin="20,0,0,12" TextWrapping="Wrap"/>
                 <CheckBox x:Name="Smart" Content="Use smart extraction by default" Margin="0,0,0,4"/>
                 <TextBlock Text="Place a single file directly in the chosen folder." Style="{StaticResource Hint}" Margin="20,0,0,12" TextWrapping="Wrap"/>
                 <CheckBox x:Name="Backup" Content="Back up ZIP archives before editing"/>

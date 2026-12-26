@@ -56,9 +56,22 @@ internal static class CommandLine
                 Console.WriteLine(ArchiveEngine.Extract(journal, null, parent, preserveTree: true));
                 return 0;
             }
+            var level = PackingLevel.Normal;
+            if (args is ["create", "--level", var option, .. var files])
+            {
+                level = option.ToLowerInvariant() switch
+                {
+                    "store" => PackingLevel.Store,
+                    "fast" => PackingLevel.Fast,
+                    "normal" => PackingLevel.Normal,
+                    "maximum" => PackingLevel.Maximum,
+                    _ => throw new ArgumentException("Choose store, fast, normal or maximum.")
+                };
+                args = ["create", .. files];
+            }
             if (args is ["create", var target, .. var sources] && sources.Length > 0)
             {
-                ArchiveEngine.Create(target, sources, OutputFormat(target), PackingLevel.Normal);
+                ArchiveEngine.Create(target, sources, OutputFormat(target), level);
                 Console.WriteLine(Path.GetFullPath(target));
                 return 0;
             }
@@ -88,13 +101,14 @@ internal static class CommandLine
             }
             if (args is ["repair", var damaged, var recovered])
             {
-                var result = ArchiveEngine.RepairZip(damaged, recovered);
+                var result = ArchiveEngine.RepairToZip(damaged, recovered);
                 Console.WriteLine($"{result.Recovered} recovered, {result.Skipped} skipped. {result.FilePath}");
                 return result.Skipped == 0 ? 0 : 3;
             }
             if (args is ["list" or "test" or "scan", _] or ["extract" or "smart" or "convert", _, _])
             {
                 using var archive = ArchiveEngine.Open(args[1]);
+                if (archive.MissingBhChecksums) Console.Error.WriteLine("FilZip omitted checksums. Only decoding and sizes can be checked.");
                 switch (args[0])
                 {
                     case "list":
@@ -132,7 +146,7 @@ internal static class CommandLine
                 DanCoolZip --cli extract-revision NUMBER EXISTING_FOLDER FILE.zpaq ...
                 DanCoolZip --cli extract-zpaq EXISTING_FOLDER FIRST.zpaq SECOND.zpaq ...
                 DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
-                DanCoolZip --cli create OUTPUT INPUT...
+                DanCoolZip --cli create [--level store|fast|normal|maximum] OUTPUT INPUT...
                 DanCoolZip --cli split|span OUTPUT BYTES INPUT...
                 DanCoolZip --cli split-file SOURCE OUTPUT_BASE BYTES
                 DanCoolZip --cli join-file FIRST.001 OUTPUT

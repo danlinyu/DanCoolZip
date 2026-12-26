@@ -88,7 +88,7 @@ public partial class CreateWindow : Window
         Protect.IsEnabled = ArchiveFormats.SupportsPassword(Kind);
         Split.IsEnabled = ArchiveFormats.SupportsSplit(Kind);
         Compression.IsEnabled = Kind is not (ArchiveKind.Tar or ArchiveKind.Iso);
-        Threads.IsEnabled = Compression.IsEnabled && Kind != ArchiveKind.Lzh;
+        Threads.IsEnabled = Compression.IsEnabled && Kind is not (ArchiveKind.Lzh or ArchiveKind.Bh);
         if (!Split.IsEnabled) Split.SelectedIndex = 0;
         if (!Threads.IsEnabled) Threads.SelectedIndex = 0;
         SplitNote.Text = Kind switch
@@ -97,6 +97,7 @@ public partial class CreateWindow : Window
             ArchiveKind.SevenZip => "Keep split files together. Open the first part (.001) to read them.",
             ArchiveKind.Sfx => "Windows self-extracting archive. The recipient can choose a folder.",
             ArchiveKind.Lzh => "LH7 compression with stored fallback. Use short ASCII names.",
+            ArchiveKind.Bh => "Use Normal for Deflate. Maximum uses BZip2, which some readers reject.",
             ArchiveKind.Iso => "Make a Joliet disc image from files or folders.",
             ArchiveKind.ZipX => "XZ compression. For 4 GiB or more choose ZIP or 7z.",
             _ when ArchiveFormats.OneFile(Kind) => "Choose one file. For folders, select TGZ, TBZ2 or TXZ.",
