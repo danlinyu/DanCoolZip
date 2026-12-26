@@ -155,12 +155,12 @@ public partial class MainWindow : Window
             await OpenZpaqSetAsync(choose.FileNames.Order(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
-    private Task OpenZpaqSetAsync(string[] parts) => RunAsync("Reading ZPAQ volumes", parts[0], null, (_, _, token) =>
+    private Task OpenZpaqSetAsync(string[] parts, string? knownPassword = null) => RunAsync("Reading ZPAQ volumes", parts[0], knownPassword, (key, _, token) =>
     {
-        var result = new Browser(ArchiveEngine.OpenZpaqParts(parts, token));
+        var result = new Browser(ArchiveEngine.OpenZpaqParts(parts, token, key));
         return () =>
         {
-            Display(result, null);
+            Display(result, key);
             SetStatus($"Showing the latest files from {parts.Length} selected volumes. Check that you included the last update.");
         };
     });
@@ -188,7 +188,7 @@ public partial class MainWindow : Window
         history.Clear();
         Workspace.Visibility = Visibility.Visible;
         Home.Visibility = Visibility.Collapsed;
-        Caption.Text = next.Root.Name + (next.ReadOnly ? " (read-only copy)" : "");
+        Caption.Text = next.Root.Name + (next.Archive.Revision is int version ? $" · Version {version}" : "") + (next.ReadOnly ? " (read-only copy)" : "");
         Caption.ToolTip = next.Archive.FilePath;
         Title = Caption.Text + " · DanCoolZip";
         Tree.ItemsSource = new[] { next.Root };
@@ -365,9 +365,9 @@ public partial class MainWindow : Window
         ContextComment.IsEnabled = !blocked && one && node?.Item != null;
         ContextRename.IsEnabled = one && CanChangeArchive;
         ContextFolder.IsEnabled = CanChangeArchive;
-        ContextEditCopy.Header = file && Path.GetExtension(node!.Name).Equals(".zip", StringComparison.OrdinalIgnoreCase)
-            ? "Edit nested ZIP…" : "Edit a working copy…";
-        ContextEditCopy.IsEnabled = file && CanChangeZip;
+        ContextEditCopy.Header = file && IsEditableArchiveName(node!.Name)
+            ? "Edit nested archive…" : "Edit a working copy…";
+        ContextEditCopy.IsEnabled = file && CanChangeArchive;
         ContextReplace.IsEnabled = file && CanChangeArchive;
         ContextInside.IsEnabled = !blocked && file && ArchiveFormats.IsArchive(node!.Name);
         ContextText.IsEnabled = !blocked && file && node!.Text;
@@ -436,7 +436,12 @@ public partial class MainWindow : Window
                 case Key.Insert when AddButton.IsEnabled: AddClick(sender, e); break;
                 case Key.F2 when CanChangeArchive: RenameClick(sender, e); break;
                 case Key.F4: EditTextClick(sender, e); break;
-                case Key.F5: _ = browser.Archive.ZpaqVolumes is { } parts ? OpenZpaqSetAsync(parts) : OpenAsync(browser.Archive.FilePath); break;
+                case Key.F5:
+                    _ = browser.Archive.Revision is int revision
+                        ? OpenRevisionAsync(browser.Archive.ZpaqVolumes ?? [browser.Archive.FilePath], revision)
+                        : browser.Archive.ZpaqVolumes is { } parts ? OpenZpaqSetAsync(parts, password)
+                        : OpenAsync(browser.Archive.FilePath, browser.Archive.CodePage, password);
+                    break;
                 default: return;
             }
         }

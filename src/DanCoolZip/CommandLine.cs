@@ -18,6 +18,38 @@ internal static class CommandLine
         if (GetStdHandle(-11) is 0 or -1) AttachConsole(uint.MaxValue);
         try
         {
+            if (Console.IsOutputRedirected) Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+            if (args is ["bh-methods", .. var bh] && bh.Length > 0)
+            {
+                int failures = 0;
+                foreach (var file in bh)
+                {
+                    try { Console.WriteLine(MainWindow.BhSummary(file, default)); }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                    { failures++; Console.Error.WriteLine($"{file} · {ex.Message}"); }
+                }
+                return failures == 0 ? 0 : 1;
+            }
+            if (args is ["export-iso", var imagePath, var isoPath])
+            {
+                using var image = ArchiveEngine.Open(imagePath);
+                ArchiveEngine.SaveDiscImage(image, isoPath);
+                Console.WriteLine(Path.GetFullPath(isoPath));
+                return 0;
+            }
+            if (args is ["zpaq-history", .. var sourcesForHistory] && sourcesForHistory.Length > 0)
+            {
+                foreach (var version in ArchiveEngine.ListZpaqRevisions(sourcesForHistory))
+                    Console.WriteLine($"{version.Number}\t{version.Timestamp}");
+                return 0;
+            }
+            if (args is ["extract-revision", var revision, var destination, .. var backups] && backups.Length > 0 &&
+                int.TryParse(revision, out int number) && number > 0)
+            {
+                using var selected = ArchiveEngine.OpenZpaqRevision(backups, number);
+                Console.WriteLine(ArchiveEngine.Extract(selected, null, destination, preserveTree: true));
+                return 0;
+            }
             if (args is ["extract-zpaq", var parent, .. var volumes] && volumes.Length >= 2)
             {
                 using var journal = ArchiveEngine.OpenZpaqParts(volumes);
@@ -94,6 +126,10 @@ internal static class CommandLine
             }
             Console.Error.WriteLine("""
                 DanCoolZip --cli list|test|scan ARCHIVE
+                DanCoolZip --cli bh-methods FILE.bh ...
+                DanCoolZip --cli export-iso DISC_IMAGE NEW_FILE.iso
+                DanCoolZip --cli zpaq-history FILE.zpaq ...
+                DanCoolZip --cli extract-revision NUMBER EXISTING_FOLDER FILE.zpaq ...
                 DanCoolZip --cli extract-zpaq EXISTING_FOLDER FIRST.zpaq SECOND.zpaq ...
                 DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
                 DanCoolZip --cli create OUTPUT INPUT...

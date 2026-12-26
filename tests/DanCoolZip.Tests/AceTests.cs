@@ -61,7 +61,11 @@ public class AceTests
             else
                 Assert.Throws<NotSupportedException>(() => ArchiveEngine.ConvertAce(src, dst, default));
             File.WriteAllBytes(src, Archive(flags: 0x4001));
-            Assert.Throws<NotSupportedException>(() => ArchiveEngine.ConvertAce(src, dst, default));
+            if (File.Exists(ArchiveEngine.ExtendedAce))
+                Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.ConvertAce(src, dst, default));
+            else
+                Assert.Throws<NotSupportedException>(() => ArchiveEngine.ConvertAce(src, dst, default));
+            Assert.False(File.Exists(dst));
         }
         finally { Directory.Delete(dir, true); }
     }

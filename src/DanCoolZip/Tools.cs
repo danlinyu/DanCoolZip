@@ -55,6 +55,9 @@ public partial class MainWindow
 
     private void ToolsOpened(object sender, RoutedEventArgs e)
     {
+        ExportDiscItem.Visibility = browser != null && ArchiveEngine.CanSaveDiscImage(browser.Archive) ? Visibility.Visible : Visibility.Collapsed;
+        ExportDiscItem.IsEnabled = !blocked;
+        ZpaqHistoryItem.IsEnabled = !blocked && browser?.Archive.Format == "ZPAQ";
         EditMenu.IsEnabled = CanChangeArchive;
         ArchiveCommentItem.IsEnabled = CanChangeZip;
         SaveCurrentItem.IsEnabled = !blocked && browser != null && browser.Archive.Items.Any(x => x.Encrypted);

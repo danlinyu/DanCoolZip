@@ -5,13 +5,23 @@
 #include <cstring>
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
+#include <memory>
+#include <vector>
 
 void libzpaq::error(const char*) { std::exit(1); }
 
 struct Input final : libzpaq::Reader {
     FILE* file = nullptr;
-    int get() override { return std::getc(file); }
-    int read(char* data, int count) override { return static_cast<int>(std::fread(data, 1, count, file)); }
+    std::unique_ptr<libzpaq::AES_CTR> aes;
+    libzpaq::U64 offset = 0;
+    int get() override { char c; return read(&c, 1) == 1 ? static_cast<unsigned char>(c) : -1; }
+    int read(char* data, int count) override {
+        int n = static_cast<int>(std::fread(data, 1, count, file));
+        if (aes && n) aes->encrypt(data, n, offset);
+        offset += n;
+        return n;
+    }
     ~Input() { if (file) std::fclose(file); }
 };
 
@@ -22,6 +32,22 @@ static void send(const void* data, size_t length) {
 int wmain(int argc, wchar_t** argv) {
     Input in;
     if (argc != 2 || _wfopen_s(&in.file, argv[1], L"rb") || _setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1) return 1;
+    unsigned passwordSize = 0;
+    if (std::fread(&passwordSize, sizeof passwordSize, 1, stdin) != 1 || passwordSize > 65535) return 1;
+    if (passwordSize) {
+        std::vector<char> password(passwordSize);
+        if (std::fread(password.data(), 1, passwordSize, stdin) != passwordSize) return 1;
+        libzpaq::SHA256 hash;
+        for (char c : password) hash.put(static_cast<unsigned char>(c));
+        SecureZeroMemory(password.data(), password.size());
+        char salt[32], key[32];
+        if (std::fread(salt, 1, 32, in.file) != 32) return 1;
+        libzpaq::stretchKey(key, hash.result(), salt);
+        in.aes = std::make_unique<libzpaq::AES_CTR>(key, 32, salt);
+        SecureZeroMemory(key, sizeof key);
+        in.offset = 32;
+    }
     libzpaq::Decompresser decoder;
     decoder.setInput(&in);
     double memory;

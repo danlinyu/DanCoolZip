@@ -25,8 +25,10 @@ public sealed class ArchiveIndex : IDisposable
     internal FileInfo[] Parts { get; }
     internal bool Numbered => ArchiveEngine.IsNumbered(FilePath);
     public bool IsSplit => Parts.Length > 1 || Numbered;
+    public int? Revision { get; init; }
     public string[]? ZpaqVolumes => Format == "ZPAQ" && Parts.Length > 1 ? Parts.Select(p => p.FullName).ToArray() : null;
     internal bool IsStream { get; init; }
+    internal ProtectedImage? Image { get; init; }
     internal MemoryStream? ProtectedContainer { get; init; }
     internal FileStream? Container { get; init; }
     public int? CodePage { get; init; }
@@ -40,6 +42,7 @@ public sealed class ArchiveIndex : IDisposable
     public void Dispose()
     {
         Container?.Dispose();
+        Image?.Dispose();
         if (ProtectedContainer != null)
         {
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(ProtectedContainer.GetBuffer());

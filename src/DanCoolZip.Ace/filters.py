@@ -25,21 +25,33 @@ def valid_name(raw, encoding, directory):
 
 
 def run():
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) not in (2, 3, 4):
         raise ValueError('expected archive path and optional code page')
-    encoding = codecs.lookup(sys.argv[2] if len(sys.argv) == 3 else 'cp437').name
+    raw_password = sys.stdin.buffer.read()
+    if len(raw_password) > 65536:
+        raise ValueError('password too long')
+    password = raw_password.decode('utf-8', 'strict') if raw_password else None
+    encoding = codecs.lookup(sys.argv[2] if len(sys.argv) >= 3 else 'cp437').name
+    probe = len(sys.argv) == 4 and sys.argv[3] == 'probe'
     with acefile.open(sys.argv[1]) as archive:
         if archive.volume != 0:
             raise ValueError('open first ACE volume')
         members = archive.getmembers()
         if len(members) > MAX_MEMBERS:
             raise ValueError('too many ACE members')
+        encrypted = any(m.is_enc() or any(h.flag(acefile.Header.FLAG_PASSWORD) for h in m._headers) for m in members)
+        if encrypted and password is None:
+            sys.stdout.buffer.write(b'DCACEREQ')
+            sys.stdout.buffer.flush()
+            return
+        if probe:
+            sys.stdout.buffer.write(b'DCACENON')
+            sys.stdout.buffer.flush()
+            return
         names, files, entries = set(), set(), []
         for member in members:
-            if member.is_enc() or any(h.flag(acefile.Header.FLAG_PASSWORD) for h in member._headers):
-                raise ValueError('encrypted ACE member')
             # Reject Windows reparse points/devices and Unix symbolic links.
-            if member.attribs & (0x400 | 0x40) or ((member.attribs >> 16) & 0xf000) == 0xa000:
+            if any(h.attribs & (0x400 | 0x40) or ((h.attribs >> 16) & 0xf000) == 0xa000 for h in member._headers):
                 raise ValueError('ACE link or device')
             if not (0 <= member.size <= MAX_MEMBER and 0 <= member.packsize <= MAX_MEMBER):
                 raise ValueError('ACE member exceeds size limit')
@@ -66,7 +78,7 @@ def run():
             out.write(struct.pack('<IBQI', len(name_bytes), int(member.is_dir()), member.size, member.crc32))
             out.write(name_bytes)
             count, crc = 0, 0
-            for block in archive.readblocks(member):
+            for block in archive.readblocks(member, pwd=password):
                 count += len(block)
                 if count > member.size or count > MAX_MEMBER:
                     raise ValueError('ACE output exceeds declared size')
@@ -82,5 +94,5 @@ if __name__ == '__main__':
     try:
         run()
     except Exception as error:
-        print('ACE decoder: ' + str(error), file=sys.stderr)
+        print('ACE decoder failed', file=sys.stderr)
         sys.exit(1)

@@ -30,4 +30,12 @@
     <None Include="$(PkgSharpSevenZip)/build/7-Zip-LICENSE.txt" Link="licenses/7-Zip.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgSharpSevenZip)/LICENSE" Link="licenses/SharpSevenZip.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <PropertyGroup Condition="Exists('../DanCoolZip.Disc/bin/CompressionWorkbench.Daa.dll')">
+    <DefineConstants>$(DefineConstants);DISC_READER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('../DanCoolZip.Disc/bin/CompressionWorkbench.Daa.dll')">
+    <Reference Include="CompressionWorkbench.Daa" HintPath="../DanCoolZip.Disc/bin/CompressionWorkbench.Daa.dll" Private="true" />
+    <PackageReference Include="Hawkynt.Compression.Core" Version="1.0.0.776" />
+    <None Include="../DanCoolZip.Disc/bin/CompressionWorkbench-LICENSE.txt;../DanCoolZip.Disc/bin/CompressionWorkbench-source.zip" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

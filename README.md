@@ -6,15 +6,16 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 ## Get started
 
-Use the .NET 10 SDK on Windows x64. For all readers, build the four optional helpers before building the app. They require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
+Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. They require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
-The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The helpers and their license files accompany the application.
+The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for protected archives, solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The disc build verifies pinned [CompressionWorkbench](https://github.com/Hawkynt/CompressionWorkbench/tree/fe7920a7bc8f3940093d1d1d155700b2cb6ff450) sources. It links [Hawkynt.Compression.Core](https://www.nuget.org/packages/Hawkynt.Compression.Core/1.0.0.776). Keep the helper binaries, licenses and disc reader source bundle together. Rebuild the ACE and ZPAQ helpers when upgrading from 0.5.1. The current helpers read a supplied password from a private input pipe.
 
 ```powershell
 python src/DanCoolZip.Zpaq/build.py
 python src/DanCoolZip.Ace/build.py
 python src/DanCoolZip.Ace/build_filters.py
 python src/DanCoolZip.Egg/build.py
+python src/DanCoolZip.Disc/build.py
 ```
 
 Build and start the app from the repository root in PowerShell.
@@ -64,16 +65,20 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - **Tools → Extract here (smart)** extracts a single top-level file directly. Existing files stay intact. To use smart mode by default, choose **Tools → Settings**.
 - **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Choose **Ask for each conflict** to decide as you go or apply one answer to the remaining conflicts. Overwrite stops on file and folder type conflicts.
 - **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. For an encrypted input, use **Change password or encrypt a copy** after unlocking it.
-- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2 or TXZ to rename it, replace it or edit text. In a ZIP, you can also save a working copy for an external editor. After saving, confirm replacement in DanCoolZip. The working copy stays in your chosen folder. For a ZIP inside another editable ZIP, choose **Edit nested ZIP**. Close the child window after editing. DanCoolZip tests the edited archive before saving it back.
+- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2 or TXZ to rename it, replace it or edit text. Choose **Edit a working copy** for an external editor. DanCoolZip can open a saved `.txt` copy in Notepad with your permission. Save your edits, then confirm replacement. The working copy stays in your chosen folder.
+- Choose **Edit nested archive** for a ZIP, 7z or supported TAR inside another editable archive. Close the inner window after editing. DanCoolZip tests the edited archive before saving it back.
+- Drag files to Explorer to copy them. To transfer one file up to 16 MiB from memory, hold Ctrl while dragging. This requires a single archive without a Windows download marker. Ordinary drag uses temporary files and preserves download information.
 - Under **Tools → Settings**, enable ZIP backups to keep a dated `.bak` beside the original. Optionally send that backup to the Windows Recycle Bin after a successful edit on a fixed drive. The same window controls the default format, threads, color, history and preferences import or export. Preferences exclude passwords.
 - Use **Tools → Filename encoding** to reopen ZIP, BH, ACE or standard ALZ filenames with a different code page. **Tools → Archive information** shows details and available comments.
 - Double-click a nested archive to open a read-only copy. Drag files to Explorer or copy and paste them before closing the window. These operations and compressed TAR browsing can use temporary disk space.
 
 ## Browse, scan and repair
 
-- Open **BlakHole (.bh)** archives directly. Stored and Deflate files passed tests on original archives. Enter a known password for protected entries. Other compression methods remain experimental.
-- Keep split ACE, DAA 1.0 and ISZ files together. Open the first file, such as `photos.ace`, `disc.part01.daa` or `disc.isz`.
+- Open **BlakHole (.bh)** archives directly. Stored and Deflate files passed tests on original archives. Enter a known password for protected entries. Use **Tools → Inspect BH methods** to count each compression method across selected archives without unpacking them. This reads headers only. Use **Test** to check contents. Methods 1, 3 and 12 remain experimental.
+- Keep split ACE, DAA, GBI and ISZ files together. Open the first file, such as `photos.ace`, `disc.part01.daa` or `disc.isz`. For protected files, enter the known password in the desktop dialog.
+- To keep a complete image, open a supported DAA, GBI, ISZ or raw BIN. Choose **Tools → Save disc image as ISO**. DanCoolZip compares the new ISO against the decoded image and keeps the original. **The saved ISO is unencrypted.**
 - For a numbered ZPAQ backup, choose **Tools → File parts → Open ZPAQ volumes**. Select all volumes from the same backup, starting with 01 or 001. A missing final update can leave a readable but older backup. Verify the latest files after extraction.
+- For a ZPAQ journal, use **Tools → File parts → ZPAQ version history** to open an earlier version. Extract the files you need. F5 reloads that version. The backup stays unchanged. Protected ZPAQ journals require the original password.
 - For split ALZ and EGG sets, keep all the parts together and open the .alz or .vol1.egg file. Enter a known password in the desktop dialog for protected files. The unlocked view uses memory and has a 128 MiB limit including the temporary ZIP directory.
 - **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2 or TXZ rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
 - **Preview** displays text and images without launching the files. **Gallery** shows JPEG, BMP, GIF, PNG, TIFF, PSD and WebP thumbnails. Click a thumbnail to enlarge it. Use the arrow keys to move between images. Previews are limited to 16 MiB per file, 50 megapixels and 65,536 characters of text.
@@ -101,6 +106,7 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 | Batch operations | Ctrl+B |
 | Archive information | Alt+Enter |
 | Copy files or copy a path | Ctrl+Shift+C or Ctrl+C |
+| Drag one file from memory | Ctrl+drag |
 | Rename or edit text | F2 or F4 |
 | New folder in an editable archive | Ctrl+Shift+N |
 | Open or create | Ctrl+O or Ctrl+N |
@@ -127,6 +133,10 @@ $app = ".\DanCoolZip.exe"
 & $app --cli scan notes.zip | Out-Host
 & $app --cli extract notes.zip . | Out-Host
 & $app --cli extract-zpaq . backup001.zpaq backup002.zpaq | Out-Host
+& $app --cli zpaq-history backup001.zpaq backup002.zpaq | Out-Host
+& $app --cli extract-revision 1 . backup001.zpaq backup002.zpaq | Out-Host
+& $app --cli bh-methods first.bh second.bh | Out-Host
+& $app --cli export-iso disc.isz copy.iso | Out-Host
 & $app --cli smart notes.zip . | Out-Host
 & $app --cli convert notes.zip notes.tar.gz | Out-Host
 & $app --cli split notes.7z 26214400 "Field notes" | Out-Host

@@ -57,12 +57,56 @@ public partial class MainWindow
         if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         dragOrigin = null;
+        if (Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            await DragFromMemoryAsync();
+            return;
+        }
         var paths = await ExportSelectionAsync();
         if (paths.Length == 0 || Mouse.LeftButton != MouseButtonState.Pressed) return;
         draggingOut = true;
         try { DragDrop.DoDragDrop(Files, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy); }
         catch (Exception ex) { SetStatus(ex.Message); }
         finally { draggingOut = false; }
+    }
+
+    async Task DragFromMemoryAsync()
+    {
+        if (browser == null || blocked || job != null) return;
+        var archive = browser.Archive;
+        if (Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false, Item: { } item } node ||
+            item.Size > ArchiveEngine.PreviewLimit || archive.IsSplit || node.Name.Length > 255)
+        {
+            SetStatus("Ctrl+drag supports one file up to 16 MiB from a single archive. Release Ctrl to use ordinary drag.");
+            return;
+        }
+        byte[]? bytes = null;
+        await RunAsync("Preparing file in memory", archive.FilePath, password, (key, _, token) =>
+        {
+            using var guard = File.OpenRead(archive.FilePath);
+            // Virtual files cannot carry the original Zone.Identifier alternate data stream.
+            try
+            {
+                using var zone = File.OpenRead(archive.FilePath + ":Zone.Identifier");
+                return () => SetStatus("Release Ctrl and drag again to preserve the download information.");
+            }
+            catch (FileNotFoundException) { }
+            var contents = ArchiveEngine.Preview(archive, item.Id, key, token);
+            return () => bytes = contents;
+        });
+        if (bytes == null) return;
+        try
+        {
+            if (Mouse.LeftButton != MouseButtonState.Pressed || blocked || browser?.Archive != archive) return;
+            draggingOut = true;
+            if (!VirtualFile.Drag(node.Name, bytes)) SetStatus("No file copied. For other apps, drag without Ctrl.");
+        }
+        catch (Exception ex) { SetStatus(ex.Message); }
+        finally
+        {
+            draggingOut = false;
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     async void CopyFilesClick(object sender, RoutedEventArgs e)
@@ -132,6 +176,7 @@ public partial class MainWindow
             $"{browser.FileCount:N0} files    ·    {browser.FolderCount:N0} folders",
             $"{archive.Items.Count(i => i.Encrypted)} encrypted entries"
         };
+        if (archive.Revision is int version) fields.Add($"ZPAQ version {version}");
         if (archive.CodePage.HasValue) fields.Add($"Filename code page {archive.CodePage.Value}");
         if (Files.SelectedItems.Count == 1 && Files.SelectedItem is Node { Item: { } entry })
         {

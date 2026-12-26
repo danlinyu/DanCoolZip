@@ -1,14 +1,23 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.IO.Hashing;
+using System.Security.Cryptography;
+using System.Text;
 using SharpCompress.Compressors.BZip2;
 
 namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    // Expand one ordinary, unencrypted disc image. All member names still pass through the ISO reader.
     private static void ExpandDisc(string source, string path, bool daa, CancellationToken token)
+    {
+        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        if (daa && NeedsExtendedDiscReader(source))
+            ReadExtendedDisc(source, output, null, token);
+        else ExpandDiscToStream(source, output, daa, null, token);
+    }
+
+    private static void ExpandDiscToStream(string source, Stream output, bool daa, string? password, CancellationToken token)
     {
         using var input = File.OpenRead(source);
         byte[] header = new byte[daa ? 76 : 48];
@@ -49,15 +58,19 @@ public static partial class ArchiveEngine
                     input.Position += length - 12;
                 }
                 else if (type == 2) input.Position += length - 8;
+                else if (type == 3) throw new PasswordRequiredException("Enter the DAA image password.");
                 else throw new NotSupportedException("Unsupported DAA descriptor.");
             }
             count = (data - table) / width;
         }
         else
         {
-            if (!header.AsSpan(0, 4).SequenceEqual("IsZ!"u8) || header[4] < 48 || header[16] != 0 ||
+            if (!header.AsSpan(0, 4).SequenceEqual("IsZ!"u8) || header[4] < 48 ||
                 header[34] != 0)
-                throw new NotSupportedException("Choose a single unencrypted ISZ image.");
+                throw new NotSupportedException("Choose a supported ISZ image.");
+            if (header[16] is 1 or > 4) throw new NotSupportedException("Unsupported ISZ encryption mode.");
+            if (header[16] != 0 && string.IsNullOrEmpty(password))
+                throw new PasswordRequiredException("This ISZ image requires a password.");
             if (BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(10)) != 2048)
                 throw new NotSupportedException("This ISZ image does not use 2048-byte sectors.");
             size = 2048L * Field(12);
@@ -81,7 +94,16 @@ public static partial class ArchiveEngine
         input.Position = data;
         using var discInput = daa ? OpenDaaVolumes(source, input, volumes, data, pointers, BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(48))) :
             segmentTable != 0 ? OpenIszVolumes(source, input, header, segmentTable, table, data, count, width, pointers) : null;
-        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        using var aes = header[16] >= 2 && !daa ? Aes.Create() : null;
+        if (aes != null)
+        {
+            aes.Mode = CipherMode.ECB;
+            aes.Padding = PaddingMode.None;
+            byte[] key = new byte[16 + (header[16] - 2) * 8];
+            byte[] encoded = Encoding.UTF8.GetBytes(password!);
+            try { encoded.AsSpan(0, Math.Min(encoded.Length, key.Length)).CopyTo(key); aes.Key = key; }
+            finally { CryptographicOperations.ZeroMemory(encoded); CryptographicOperations.ZeroMemory(key); }
+        }
         var packed = new byte[block + 65536];
         var bytes = new byte[block];
         for (int i = 0; i < count; i++)
@@ -116,6 +138,11 @@ public static partial class ArchiveEngine
             }
             if (n <= 0 || n > packed.Length || (!daa && n > block)) throw new InvalidDataException("Invalid disc chunk size.");
             (discInput ?? input).ReadExactly(packed, 0, n);
+            if (aes != null)
+            {
+                int encryptedLength = n & ~15;
+                aes.DecryptEcb(packed.AsSpan(0, encryptedLength), packed.AsSpan(0, encryptedLength), PaddingMode.None);
+            }
             if (type == 1)
             {
                 if (n != expected) throw new InvalidDataException("Wrong ISZ data size.");
@@ -127,12 +154,17 @@ public static partial class ArchiveEngine
             using Stream decoded = daa ? new DeflateStream(part, CompressionMode.Decompress) :
                 type == 2 ? new ZLibStream(part, CompressionMode.Decompress) :
                 BZip2Stream.Create(part, SharpCompress.Compressors.CompressionMode.Decompress, false);
-            decoded.ReadExactly(bytes, 0, expected);
-            if (decoded.ReadByte() != -1) throw new InvalidDataException("Oversized disc image chunk.");
+            try
+            {
+                decoded.ReadExactly(bytes, 0, expected);
+                if (decoded.ReadByte() != -1) throw new InvalidDataException("Oversized disc image chunk.");
+            }
+            catch (Exception ex) when (aes != null && ex is InvalidDataException or EndOfStreamException)
+            { throw new PasswordRequiredException("The password is incorrect or the image is damaged.", ex); }
             output.Write(bytes, 0, expected);
         }
         if (output.Position != size) throw new InvalidDataException("Incomplete disc image.");
-        output.SetLength(size);
+        if (output.Length != size) output.SetLength(size);
     }
     private static Stream OpenIszVolumes(string source, FileStream first, byte[] header, int segmentTable,
         int table, int data, int count, int width, byte[] pointers)

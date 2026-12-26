@@ -11,7 +11,12 @@ public static partial class ArchiveEngine
 
     internal static void ConvertAce(string source, string destination, CancellationToken token, int? codePage = null)
     {
+        if (File.Exists(ExtendedAce)) ReadExtendedAce(source, null, token, codePage, null, true);
         try { ConvertBasicAce(source, destination, token, codePage); }
+        catch (PasswordRequiredException ex) when (!File.Exists(ExtendedAce))
+        {
+            throw new NotSupportedException("Protected ACE files require the optional extended ACE reader.", ex);
+        }
         catch (AceFilterRequiredException) when (File.Exists(ExtendedAce))
         {
             ConvertExtendedAce(source, destination, codePage, token);
@@ -78,7 +83,8 @@ public static partial class ArchiveEngine
                     continue;
                 }
                 if (h[0] != 1) throw new NotSupportedException("Unsupported ACE header type.");
-                if ((flags & 0x7080) != 0) throw new NotSupportedException("Encrypted or split ACE entries are not supported.");
+                if ((flags & 0x4000) != 0) throw new PasswordRequiredException("Enter the ACE password.");
+                if ((flags & 0x3080) != 0) throw new NotSupportedException("Split ACE entries are not supported.");
                 if ((flags & 1) == 0 || length < 31) throw new InvalidDataException("Invalid ACE file header.");
                 uint packed = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(3));
                 uint size = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(7));
@@ -197,7 +203,8 @@ public static partial class ArchiveEngine
                     byte[] h = ReadHeader();
                     if (h.Length < 31 || h[0] != 1) throw new NotSupportedException("Unsupported ACE header type.");
                     ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(h.AsSpan(1));
-                    if ((flags & 0x4084) != 0) throw new NotSupportedException("Encrypted or 64-bit ACE entries are not supported.");
+                    if ((flags & 0x4000) != 0) throw new PasswordRequiredException("Enter the ACE password.");
+                    if ((flags & 0x84) != 0) throw new NotSupportedException("64-bit ACE entries are not supported.");
                     if ((flags & 1) == 0 || ((flags & 0x1000) != 0) != continuation)
                         throw new InvalidDataException("Invalid ACE continuation.");
                     uint packed = BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(3));

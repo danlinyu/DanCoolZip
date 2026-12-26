@@ -165,12 +165,12 @@ public partial class MainWindow
             await EditAsync([], ids);
     }
 
-    Task EditAsync(string[] paths, IReadOnlyCollection<int> remove, ArchiveEngine.RepackEdit? edit = null)
+    Task EditAsync(string[] paths, IReadOnlyCollection<int> remove, ArchiveEngine.RepackEdit? edit = null, bool rebuildConfirmed = false)
     {
         var archive = browser!.Archive;
         string folder = current!.Path;
         bool repack = ArchiveEngine.CanRepack(archive);
-        if (repack && MessageBox.Show(this,
+        if (repack && !rebuildConfirmed && MessageBox.Show(this,
             $"Rebuild {browser.Root.Name}? Compression settings and metadata can change. DanCoolZip checks every file and keeps the original as a dated .bak copy.",
             "Rebuild archive", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return Task.CompletedTask;

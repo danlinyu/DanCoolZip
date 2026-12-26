@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CompressionWorkbench.Daa</AssemblyName>
+    <!-- The pinned source includes the BCJ fix missing from the older codec package. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="obj/vendor/*.cs" />
+    <PackageReference Include="Hawkynt.Compression.Core" Version="1.0.0.776" />
+  </ItemGroup>
+</Project>

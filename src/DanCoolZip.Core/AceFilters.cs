@@ -7,20 +7,42 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
-    private static string ExtendedAce => Path.Combine(AppContext.BaseDirectory, "x64", "AceFilters", "AceFilters.exe");
+    internal static string ExtendedAce => Path.Combine(AppContext.BaseDirectory, "x64", "AceFilters", "AceFilters.exe");
 
     private static void ConvertExtendedAce(string source, string destination, int? codePage, CancellationToken token)
     {
+        bool created = false;
+        try
+        {
+            using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
+            created = true;
+            using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+            ReadExtendedAce(source, zip, token, codePage, null);
+        }
+        catch { if (created) File.Delete(destination); throw; }
+    }
+
+    private static void ReadProtectedAce(string source, ZipArchive output, CancellationToken token, int? codePage, string password)
+        => ReadExtendedAce(source, output, token, codePage, password);
+
+    private static void ReadExtendedAce(string source, ZipArchive? zip, CancellationToken token, int? codePage, string? password, bool probe = false)
+    {
         token.ThrowIfCancellationRequested();
-        using var process = Process.Start(new ProcessStartInfo(ExtendedAce)
+        if (password != null && Encoding.UTF8.GetByteCount(password) > 65536)
+            throw new ArgumentException("This ACE password exceeds 64 KiB.");
+        var start = new ProcessStartInfo(ExtendedAce)
         {
             UseShellExecute = false,
+            RedirectStandardInput = true,
+            StandardInputEncoding = new UTF8Encoding(false, true),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(ExtendedAce)!,
             ArgumentList = { Path.GetFullPath(source), "cp" + (codePage ?? 437) }
-        }) ?? throw new IOException("Could not start the extended ACE reader.");
+        };
+        if (probe) start.ArgumentList.Add("probe");
+        using var process = Process.Start(start) ?? throw new IOException("Could not start the extended ACE reader.");
         void Stop()
         {
             try { if (!process.HasExited) process.Kill(true); }
@@ -31,17 +53,24 @@ public static partial class ArchiveEngine
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
         using var cancel = timeout.Token.Register(Stop);
         var errors = process.StandardError.ReadToEndAsync();
-        bool created = false;
         try
         {
+            using (var input = process.StandardInput)
+                if (password != null) input.Write(password);
             using var records = new BinaryReader(process.StandardOutput.BaseStream);
-            if (!records.ReadBytes(8).AsSpan().SequenceEqual("DCACE01\0"u8))
+            byte[] signature = records.ReadBytes(8);
+            if (signature.AsSpan().SequenceEqual("DCACEREQ"u8))
+                throw new PasswordRequiredException("Enter the ACE password.");
+            if (probe && signature.AsSpan().SequenceEqual("DCACENON"u8))
+            {
+                process.WaitForExit();
+                if (process.ExitCode != 0) throw new InvalidDataException("ACE preflight failed.");
+                return;
+            }
+            if (!signature.AsSpan().SequenceEqual("DCACE01\0"u8))
                 throw new InvalidDataException("The ACE archive is damaged, encrypted or unsupported.");
             int count = records.ReadInt32();
             if (count is <= 0 or > 10000) throw new InvalidDataException("Invalid ACE entry count.");
-            using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write);
-            created = true;
-            using var zip = new ZipArchive(output, ZipArchiveMode.Create);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             byte[] buffer = new byte[65536];
@@ -62,7 +91,7 @@ public static partial class ArchiveEngine
                 if (SafeName(name) != name || !names.Add(name))
                     throw new InvalidDataException("Unsafe or duplicate ACE name.");
                 if (kind == 0) files.Add(name);
-                using var file = zip.CreateEntry(name + (kind == 1 ? "/" : ""), CompressionLevel.NoCompression).Open();
+                using var file = zip!.CreateEntry(name + (kind == 1 ? "/" : ""), CompressionLevel.NoCompression).Open();
                 var crc = new Crc32();
                 while (size > 0)
                 {
@@ -85,9 +114,9 @@ public static partial class ArchiveEngine
         }
         catch (Exception ex)
         {
-            if (created) File.Delete(destination);
             token.ThrowIfCancellationRequested();
             if (timeout.IsCancellationRequested) throw new TimeoutException("ACE decoding exceeded five minutes.", ex);
+            if (password != null && ex is EndOfStreamException) throw new PasswordRequiredException("Check the ACE password or archive integrity.", ex);
             if (ex is EndOfStreamException) throw new InvalidDataException("Incomplete ACE stream.", ex);
             throw;
         }

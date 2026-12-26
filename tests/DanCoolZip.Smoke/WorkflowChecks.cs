@@ -62,6 +62,7 @@ static partial class Program
         main.Files.SelectedIndex = 0;
         var export = await main.ExportSelectionAsync();
         Check(export.Length == 1 && File.ReadAllText(export[0]) == "original", "Prepare file bytes for clipboard and drag out");
+        CheckVirtualFile(root, File.ReadAllBytes(export[0]));
         await main.LaunchAsync(["--smart", zip]);
         Check(File.ReadAllText(Path.Combine(root, "Daily notes (1).txt")) == "original", "Smart extraction keeps both files");
         await main.MergeToAsync(root, ConflictMode.KeepBoth);
@@ -90,6 +91,8 @@ static partial class Program
         using (var passwordCopy = ArchiveEngine.Open(changed, "two"))
             Check(passwordCopy.Items.Single().Encrypted && ArchiveEngine.Preview(passwordCopy, 0, "two").SequenceEqual(File.ReadAllBytes(sample)) &&
                 main.Status.Text.Contains("Verified") && File.Exists(secured), "Desktop protects a copy and changes its password");
+        Check(MainWindow.CanOpenInNotepad("notes.TXT") && !MainWindow.CanOpenInNotepad("notes.txt.exe") &&
+            !MainWindow.CanOpenInNotepad("archive.zip"), "Only .txt working copies offer Notepad");
         string outer = Path.Combine(root, "outer.zip");
         ArchiveEngine.Create(outer, [zip], ArchiveKind.Zip, PackingLevel.Normal);
         await main.OpenAsync(outer);
@@ -99,6 +102,22 @@ static partial class Program
         await main.ImportWorkingCopyAsync(Path.GetFileName(zip), copy, true);
         using (var updated = ArchiveEngine.Open(outer))
             Check(ArchiveEngine.Preview(updated, 0).SequenceEqual(File.ReadAllBytes(copy)), "Changed nested ZIP is saved to its parent");
+        string sevenParent = Path.Combine(root, "nested-parent.7z");
+        ArchiveEngine.Create(sevenParent, [copy], ArchiveKind.SevenZip, PackingLevel.Normal);
+        using (var parent = ArchiveEngine.Open(sevenParent))
+            ArchiveEngine.RepackWithEdit(parent, new(ArchiveEngine.RepackEditKind.ReplaceFile, parent.Items.Single().Id, zip));
+        using (var parent = ArchiveEngine.Open(sevenParent))
+            Check(ArchiveEngine.Preview(parent, parent.Items.Single().Id).SequenceEqual(File.ReadAllBytes(zip)), "ZIP working copy saved inside 7z");
+        string sevenChild = Path.Combine(root, "nested-child.7z");
+        ArchiveEngine.Create(sevenChild, [sample], ArchiveKind.SevenZip, PackingLevel.Normal);
+        string zipParent = Path.Combine(root, "nested-parent.zip");
+        ArchiveEngine.Create(zipParent, [sevenChild], ArchiveKind.Zip, PackingLevel.Normal);
+        using (var child = ArchiveEngine.Open(sevenChild))
+            ArchiveEngine.RepackWithEdit(child, new(ArchiveEngine.RepackEditKind.ReplaceFile, child.Items.Single().Id, copy));
+        await main.OpenAsync(zipParent);
+        await main.ImportWorkingCopyAsync(Path.GetFileName(sevenChild), sevenChild, true);
+        using (var parent = ArchiveEngine.Open(zipParent))
+            Check(ArchiveEngine.Preview(parent, parent.Items.Single().Id).SequenceEqual(File.ReadAllBytes(sevenChild)), "7z working copy saved inside ZIP");
         await main.LaunchAsync(["--quick-7z", sample]);
         var seven = Path.ChangeExtension(sample, ".7z");
         Check(File.Exists(seven) && main.AddButton.IsEnabled, "Quick 7z allows changes with a backup");

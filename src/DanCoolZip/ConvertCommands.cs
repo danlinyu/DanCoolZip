@@ -71,7 +71,7 @@ public partial class MainWindow
 
     async void EditCopyClick(object sender, RoutedEventArgs e)
     {
-        if (!CanChangeZip || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false, Item: not null } file) return;
+        if (!CanChangeArchive || Files.SelectedItems.Count != 1 || Files.SelectedItem is not Node { IsFolder: false, Item: not null } file) return;
         var archive = browser!.Archive;
         var picker = new OpenFolderDialog { Title = "Choose where to keep the working copy" };
         if (picker.ShowDialog(this) != true) return;
@@ -83,7 +83,7 @@ public partial class MainWindow
             return () => copy = Path.Combine(folder, file.Path);
         });
         if (copy == null) return;
-        bool nested = Path.GetExtension(copy).Equals(".zip", StringComparison.OrdinalIgnoreCase);
+        bool nested = IsEditableArchiveName(copy);
         try
         {
             byte[] original = await FileDigest(copy);
@@ -99,24 +99,44 @@ public partial class MainWindow
             }
             else
             {
-                // Leave the choice of editor to the user. Never launch an archive member.
-                Process.Start(new ProcessStartInfo(Path.GetDirectoryName(copy)!) { UseShellExecute = true });
+                if (CanOpenInNotepad(copy))
+                {
+                    var choice = MessageBox.Show(this, $"Open this saved text copy in Windows Notepad?\n\n{copy}\n\nChoose No to edit it yourself.",
+                        "Open in editor", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+                    if (choice == MessageBoxResult.Cancel) return;
+                    if (choice == MessageBoxResult.Yes)
+                    {
+                        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe")) { UseShellExecute = false };
+                        start.ArgumentList.Add(copy);
+                        Process.Start(start);
+                    }
+                }
+                else Process.Start(new ProcessStartInfo(Path.GetDirectoryName(copy)!) { UseShellExecute = true });
                 if (MessageBox.Show(this, $"Edit and save the copy in your editor, then close the file.\n\n{copy}\n\nChoose OK to check for changes.",
                     "Working copy", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
             }
             byte[] edited = await FileDigest(copy);
             if (original.AsSpan().SequenceEqual(edited))
             {
-                SetStatus("Working copy unchanged. ZIP kept as is.", Path.GetDirectoryName(copy));
+                SetStatus("Working copy unchanged. Archive kept as is.", Path.GetDirectoryName(copy));
                 return;
             }
-            if (!CanChangeZip || browser?.Archive != archive) return;
-            if (MessageBox.Show(this, $"Replace {file.Path} in {browser.Root.Name} with the edited copy?\n\n{copy}\n\nThe working copy stays on disk.",
-                "Update ZIP", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+            if (!CanChangeArchive || browser?.Archive != archive) return;
+            string rebuildNotice = ArchiveEngine.CanRepack(archive)
+                ? "\n\nThe archive will be rebuilt. Compression settings and metadata can change. The original will be kept as a dated .bak copy."
+                : "";
+            if (MessageBox.Show(this, $"Replace {file.Path} in {browser.Root.Name} with the edited copy?\n\n{copy}\n\nThe working copy stays on disk.{rebuildNotice}",
+                "Update archive", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                 await ImportWorkingCopyAsync(file.Path, copy, nested);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Working copy", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
+
+    internal static bool CanOpenInNotepad(string path) => Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsEditableArchiveName(string path) =>
+        new[] { ".zip", ".7z", ".tar", ".tgz", ".tbz2", ".txz", ".tar.gz", ".tar.bz2", ".tar.xz" }
+            .Any(suffix => path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
 
     static async Task<byte[]> FileDigest(string path)
     {
@@ -124,16 +144,36 @@ public partial class MainWindow
         return await SHA256.HashDataAsync(input);
     }
 
-    internal Task ImportWorkingCopyAsync(string name, string path, bool nested) =>
-        ChangeZipAsync("Update from working copy", (archive, token) =>
+    internal async Task ImportWorkingCopyAsync(string name, string path, bool nested)
+    {
+        if (!CanChangeArchive || browser == null) return;
+        var archive = browser.Archive;
+        var item = archive.Items.SingleOrDefault(x => !x.IsFolder && x.Path == name)
+            ?? throw new InvalidDataException("The selected entry is no longer available.");
+        using var guard = File.OpenRead(path);
+        if (nested)
         {
-            using var guard = File.OpenRead(path);
-            if (nested)
+            bool verified = false;
+            await RunAsync("Testing nested archive", path, null, (_, progress, token) =>
             {
-                using var child = ArchiveEngine.Open(path, token: token);
-                if (!child.CanEditZip) throw new InvalidDataException("The edited copy must be a single unencrypted ZIP.");
-                ArchiveEngine.Test(child, token: token);
-            }
-            ArchiveEngine.ReplaceZipFile(archive, name, path, token);
-        });
+                try
+                {
+                    using var child = ArchiveEngine.Open(path, token: token);
+                    if (!child.CanEditZip && !ArchiveEngine.CanRepack(child))
+                        throw new InvalidDataException("The edited copy must be a single unencrypted editable archive.");
+                    ArchiveEngine.Test(child, progress: progress, token: token);
+                }
+                catch (PasswordRequiredException ex)
+                {
+                    throw new InvalidDataException("The edited copy must be unencrypted.", ex);
+                }
+                return () => verified = true;
+            });
+            if (!verified || browser?.Archive != archive || !CanChangeArchive) return;
+        }
+        if (CanChangeZip)
+            await ChangeZipAsync("Update from working copy", (a, t) => ArchiveEngine.ReplaceZipFile(a, name, path, t));
+        else
+            await EditAsync([], [], new(ArchiveEngine.RepackEditKind.ReplaceFile, item.Id, path), rebuildConfirmed: true);
+    }
 }

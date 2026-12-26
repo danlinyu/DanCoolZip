@@ -50,18 +50,18 @@ public static partial class ArchiveEngine
                 return set.ToArray();
             }
         }
-        var daa = Regex.Match(path, @"^(.*\.part)([0-9]{2})\.daa$", RegexOptions.IgnoreCase);
-        if (daa.Success && File.Exists(daa.Groups[1].Value + "01.daa"))
+        var daa = Regex.Match(path, @"^(.*\.part)([0-9]{2})(\.daa|\.gbi)$", RegexOptions.IgnoreCase);
+        if (daa.Success && File.Exists(daa.Groups[1].Value + "01" + daa.Groups[3].Value))
         {
             var set = new List<FileInfo>();
             for (int i = 1; i <= 99; i++)
             {
-                var part = new FileInfo(daa.Groups[1].Value + $"{i:00}.daa");
+                var part = new FileInfo(daa.Groups[1].Value + $"{i:00}" + daa.Groups[3].Value);
                 if (!part.Exists) break;
                 set.Add(part);
             }
             if (set.All(p => !p.FullName.Equals(path, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException("DAA volumes are missing.");
+                throw new InvalidDataException("Disc image volumes are missing.");
             return set.ToArray();
         }
         if (Regex.IsMatch(path, @"\.z0*1$", RegexOptions.IgnoreCase) && File.Exists(Path.ChangeExtension(path, ".zip")))
@@ -117,7 +117,8 @@ public static partial class ArchiveEngine
     }
 
     private static SharpSevenZipExtractor? Reader(ArchiveIndex archive, string? password) =>
-        archive.IsStream ? null : archive.ProtectedContainer != null ? ProtectedReader(archive.ProtectedContainer) :
+        archive.IsStream ? null : archive.Image != null ? ImageReader(archive.Image) :
+        archive.ProtectedContainer != null ? ProtectedReader(archive.ProtectedContainer) :
         archive.Container != null ? ContainerReader(archive.Container) :
         archive.Numbered ? VolumeReader(archive.Parts, password) : Reader(archive.FilePath, password);
 

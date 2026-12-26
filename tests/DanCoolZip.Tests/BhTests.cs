@@ -33,6 +33,20 @@ public sealed class BhTests : IDisposable
     }
 
     [Fact]
+    public void InspectionCountsFileHeadersWithoutDecodingTheirPayload()
+    {
+        var path = Path.Combine(root.FullName, "headers.bh");
+        byte[] data = [.. Record("docs"u8.ToArray(), folder: true),
+            .. Record([65], 3), .. Record([66], 1), .. Record([67], 12), .. Record([68], 3), .. Record([69], 99)];
+        File.WriteAllBytes(path, data);
+        var counts = ArchiveEngine.InspectBhMethods(path);
+        Assert.Equal([1, 3, 12, 99], counts.Keys);
+        Assert.Equal([1, 2, 1, 1], counts.Values);
+        File.WriteAllBytes(path, data[..^1]);
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.InspectBhMethods(path));
+    }
+
+    [Fact]
     public void MixedArchiveSupportsTestPreviewExtractionAndCodePage()
     {
         var path = Path.Combine(root.FullName, "demo.bh");

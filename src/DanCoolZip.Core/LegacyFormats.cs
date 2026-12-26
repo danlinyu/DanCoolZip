@@ -19,6 +19,10 @@ public static partial class ArchiveEngine
                     using var input = File.OpenRead(path);
                     ReadBh(input, zip, token, codePage, password);
                 }
+                else if (Path.GetExtension(path).Equals(".ace", StringComparison.OrdinalIgnoreCase))
+                    ReadProtectedAce(path, zip, token, codePage, password);
+                else if (Path.GetExtension(path).Equals(".zpaq", StringComparison.OrdinalIgnoreCase))
+                    ReadZpaq(path, zip, token, password: password);
                 else ReadEggHelper(path, zip, token, password);
             }
             return memory;

@@ -20,7 +20,11 @@ public static class ArchiveFormats
         ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".cab", ".iso", ".jar", ".apk", ".wim", ".zipx", ".001", ".z01",
         ".arj", ".br", ".bz", ".bzip2", ".gzip", ".deb", ".egg", ".alz", ".lha", ".lzh", ".lz", ".lzma", ".tbz", ".tbz2", ".tlz",
         ".txz", ".udf", ".xpi", ".z", ".uu", ".uue", ".xxe", ".asar", ".zst", ".zstd", ".lz4", ".aes", ".taz", ".tzst", ".cpio",
-        .. (File.Exists(ZpaqHelper) ? new[] { ".zpaq" } : Array.Empty<string>()), ".pea", ".bh", ".daa", ".isz", ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
+        .. (File.Exists(ZpaqHelper) ? new[] { ".zpaq" } : Array.Empty<string>()), ".pea", ".bh", ".daa", ".isz",
+#if DISC_READER
+        ".gbi",
+#endif
+         ".ace", ".pma", ".rpm", ".xar", ".cbz", ".cbr", ".cb7", ".war", ".nupkg", ".dmg", ".esd", ".ar", ".img", ".tz", ".nsis"
     ];
     // These can also be programs, installer packages or unrelated data. Do not register them as defaults.
     public static readonly string[] OpenOnly = [".bin", ".msi", ".msp", ".exe", ".vhd", ".vhdx", ".vmdk", ".vdi", ".chm", ".c00", ".i01"];
@@ -135,13 +139,13 @@ public static partial class ArchiveEngine
         var extension = file.Extension.ToLowerInvariant();
         bool legacy = extension is ".bh" or ".zpaq" or ".pea" or ".deb" or ".egg" or ".alz" or ".asar" or ".uu" or ".uue" or ".xxe";
         bool uncommon = extension is ".pma" or ".ace";
-        bool packedDisc = extension is ".daa" or ".isz";
+        bool packedDisc = extension is ".daa" or ".isz" or ".gbi";
         bool disc = packedDisc || extension == ".bin" && file.Length % 2352 == 0;
         if (!disc && !uncommon && !legacy && codec.Length == 0) return null;
         var path = Path.Combine(Path.GetTempPath(), "dancoolzip-" + Guid.NewGuid().ToString("N") + (disc ? ".iso" : legacy || uncommon ? ".zip" : ".tar"));
         try
         {
-            if (packedDisc) ExpandDisc(file.FullName, path, extension == ".daa", token);
+            if (packedDisc) ExpandDisc(file.FullName, path, extension != ".isz", token);
             else if (disc) ConvertDiscImage(file.FullName, path, token);
             else if (extension == ".ace") ConvertAce(file.FullName, path, token, codePage);
             else if (uncommon) ConvertUncommon(file.FullName, path, token);
@@ -157,14 +161,16 @@ public static partial class ArchiveEngine
         catch { if (File.Exists(path)) File.Delete(path); throw; }
     }
 
-    private static InArchiveFormat DiscFileSystem(Stream stream)
+    private static InArchiveFormat DiscFileSystem(Stream stream, bool verify = false)
     {
         // Hybrid discs can expose only short DOS aliases in their ISO directory.
+        bool iso = false;
         Span<byte> identifier = stackalloc byte[5];
         for (int sector = 16; sector < 32 && stream.Length >= sector * 2048 + 6; sector++)
         {
             stream.Position = sector * 2048 + 1;
             stream.ReadExactly(identifier);
+            if (identifier.SequenceEqual("CD001"u8)) iso = true;
             if (identifier.SequenceEqual("NSR02"u8) || identifier.SequenceEqual("NSR03"u8))
             {
                 stream.Position = 0;
@@ -172,6 +178,7 @@ public static partial class ArchiveEngine
             }
         }
         stream.Position = 0;
+        if (verify && !iso) throw new PasswordRequiredException("Check the image password or the image contents.");
         return InArchiveFormat.Iso;
     }
 

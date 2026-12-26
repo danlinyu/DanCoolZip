@@ -81,14 +81,20 @@ public static partial class ArchiveEngine
         if (codec != "" && !tar) return OpenStreamFile(file, codec, password, token);
         FileStream? container = null;
         MemoryStream? unlocked = null;
+        ProtectedImage? image = null;
         try { container = PrepareContainer(file, codec, token, codePage); }
-        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh")
+        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh" or ".ace" or ".zpaq")
         {
             unlocked = UnlockLegacy(file.FullName, password, token, codePage);
         }
+        catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".isz" or ".daa" or ".gbi")
+        {
+            image = UnlockImage(file, password, token);
+        }
         try
         {
-            using var reader = unlocked != null ? ProtectedReader(unlocked) : container != null ? ContainerReader(container) : IsNumbered(file.FullName) ? VolumeReader(parts, password) : Reader(file.FullName, password);
+            using var reader = image != null ? ImageReader(image) :
+                unlocked != null ? ProtectedReader(unlocked) : container != null ? ContainerReader(container) : IsNumbered(file.FullName) ? VolumeReader(parts, password) : Reader(file.FullName, password);
             var items = new List<ArchiveItem>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -104,7 +110,7 @@ public static partial class ArchiveEngine
                     throw new InvalidDataException($"Archive links are not supported: {name}");
                 if (!entry.IsDirectory) files.Add(name);
                 items.Add(new(entry.Index, name, entry.IsDirectory, checked((long)entry.Size),
-                    entry.LastWriteTime, entry.Encrypted || unlocked != null)
+                    entry.LastWriteTime, entry.Encrypted || unlocked != null || image != null)
                 {
                     Crc = entry.Crc,
                     Method = entry.Method ?? "",
@@ -123,7 +129,7 @@ public static partial class ArchiveEngine
                 if (prefix > 0) items = items.Select(x => x with { Path = x.Path[prefix..] }).ToList();
             }
             string format = reader.Format == InArchiveFormat.SevenZip ? "7Z" : reader.Format.ToString().ToUpperInvariant();
-            if (container != null || unlocked != null) format = tar ? "TAR." + codec : file.Extension.TrimStart('.').ToUpperInvariant();
+            if (container != null || unlocked != null || image != null) format = tar ? "TAR." + codec : file.Extension.TrimStart('.').ToUpperInvariant();
             else if (!IsNumbered(file.FullName))
             {
                 var volumes = reader.VolumeFileNames.Where(path => !path.Equals(file.FullName, StringComparison.OrdinalIgnoreCase))
@@ -134,12 +140,14 @@ public static partial class ArchiveEngine
             {
                 Container = container,
                 ProtectedContainer = unlocked,
+                Image = image,
                 CodePage = format is "BH" or "ALZ" or "ACE" ? codePage : encoding?.CodePage,
                 Comment = encoding?.ArchiveComment ?? reader.ArchiveProperties.FirstOrDefault(p =>
                     string.Equals(p.Name, "Comment", StringComparison.OrdinalIgnoreCase)).Value?.ToString() ?? ""
             };
             container = null;
             unlocked = null;
+            image = null;
             return archive;
         }
         catch (SharpSevenZipException ex) when (file.Extension.ToLowerInvariant() is ".zip" or ".zipx" or ".jar" or ".xpi" or ".apk")
@@ -154,6 +162,7 @@ public static partial class ArchiveEngine
         finally
         {
             container?.Dispose();
+            image?.Dispose();
             if (unlocked != null)
             {
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(unlocked.GetBuffer());

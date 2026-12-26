@@ -9,8 +9,17 @@ namespace DanCoolZip.Core;
 
 public static partial class ArchiveEngine
 {
+    public static IReadOnlyDictionary<int, int> InspectBhMethods(string path, CancellationToken token = default)
+    {
+        using var input = File.OpenRead(path);
+        var counts = new SortedDictionary<int, int>();
+        ReadBh(input, null, token, null, methods: counts);
+        return counts;
+    }
+
     // BlakHole is a sequence of little-endian file records. There is no ZIP central directory.
-    private static void ReadBh(Stream input, ZipArchive zip, CancellationToken token, int? codePage, string? password = null)
+    private static void ReadBh(Stream input, ZipArchive? zip, CancellationToken token, int? codePage, string? password = null,
+        SortedDictionary<int, int>? methods = null)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -31,7 +40,7 @@ public static partial class ArchiveEngine
 
             bool encrypted = (header[9] & 1) != 0;
             int method = header[10];
-            if (method is not (0 or 1 or 2 or 3 or 8 or 12)) throw new NotSupportedException($"Unsupported BH compression method {method}.");
+            if (zip != null && method is not (0 or 1 or 2 or 3 or 8 or 12)) throw new NotSupportedException($"Unsupported BH compression method {method}.");
             uint packed = BinaryPrimitives.ReadUInt32LittleEndian(header[15..]);
             uint size = BinaryPrimitives.ReadUInt32LittleEndian(header[19..]);
             uint crc = BinaryPrimitives.ReadUInt32LittleEndian(header[23..]);
@@ -41,6 +50,18 @@ public static partial class ArchiveEngine
                 encrypted && packed < 12 || method == 0 && packed != (long)size + (encrypted ? 12 : 0) ||
                 method != 0 && packed == 0)
                 throw new InvalidDataException("Invalid BH file attributes or size.");
+
+            if (packed > input.Length - input.Position - nameLength - extraLength)
+                throw new InvalidDataException("Truncated BH file.");
+            if (zip == null)
+            {
+                // Header inspection also works for unknown codecs and protected files.
+                input.ReadExactly(nameBytes[..nameLength]);
+                if (method == 0 && size == 0 && nameBytes[nameLength - 1] is (byte)'/' or (byte)'\\') directory = true;
+                if (!directory) methods![method] = methods.GetValueOrDefault(method) + 1;
+                input.Position += extraLength + (long)packed;
+                continue;
+            }
 
             var bytes = nameBytes[..nameLength];
             input.ReadExactly(bytes);

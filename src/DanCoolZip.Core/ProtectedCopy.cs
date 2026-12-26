@@ -33,7 +33,7 @@ public static partial class ArchiveEngine
         bool useDisk = NeedsCopyWorkspace(source);
         if (useDisk && !allowWorkspace)
             throw new InvalidOperationException("This copy requires permission to use temporary files.");
-        if (source.ProtectedContainer == null && source.Items.Any(i => i.Encrypted) && string.IsNullOrEmpty(currentPassword))
+        if (source.Image == null && source.ProtectedContainer == null && source.Items.Any(i => i.Encrypted) && string.IsNullOrEmpty(currentPassword))
             throw new PasswordRequiredException("Enter the current archive password.");
         using var guard = File.OpenRead(source.FilePath);
         Test(source, currentPassword, progress, token);

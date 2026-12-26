@@ -7,9 +7,11 @@ using System.Text;
 
 namespace DanCoolZip.Core;
 
+public sealed record ZpaqRevision(int Number, string Timestamp);
+
 public static partial class ArchiveEngine
 {
-    private static void ReadZpaq(string path, ZipArchive output, CancellationToken token, bool requireJournal = false)
+    private static void ReadZpaq(string path, ZipArchive output, CancellationToken token, bool requireJournal = false, int? revision = null, List<ZpaqRevision>? revisions = null, string? password = null)
     {
         var helper = ArchiveFormats.ZpaqHelper;
         if (!File.Exists(helper)) throw new NotSupportedException("This build does not include the ZPAQ reader.");
@@ -17,6 +19,7 @@ public static partial class ArchiveEngine
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
+            RedirectStandardInput = true,
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(helper)!,
             ArgumentList = { Path.GetFullPath(path) }
@@ -33,10 +36,19 @@ public static partial class ArchiveEngine
         using var cancel = timeout.Token.Register(Stop);
         try
         {
-            using var scratch = new FileStream(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            byte[] secret = password == null ? [] : Encoding.UTF8.GetBytes(password);
+            try
+            {
+                if (secret.Length > 65535) throw new ArgumentException("Password is too long.", nameof(password));
+                using var writer = new BinaryWriter(process.StandardInput.BaseStream);
+                writer.Write(secret.Length);
+                writer.Write(secret);
+            }
+            finally { CryptographicOperations.ZeroMemory(secret); }
+            using Stream scratch = password != null ? new ZpaqSecretMemory() : new FileStream(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
                 FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, FileOptions.DeleteOnClose);
             using var reader = new BinaryReader(process.StandardOutput.BaseStream);
-            ReadZpaqSegments(reader, output, scratch, timeout.Token, requireJournal);
+            ReadZpaqSegments(reader, output, scratch, timeout.Token, requireJournal, revision, revisions);
             process.WaitForExit();
             if (process.ExitCode != 0) throw new InvalidDataException("The ZPAQ reader failed.");
         }
@@ -47,33 +59,69 @@ public static partial class ArchiveEngine
         catch (EndOfStreamException ex)
         {
             token.ThrowIfCancellationRequested();
-            throw new InvalidDataException("Damaged, encrypted, oversized or unsupported ZPAQ archive.", ex);
+            throw new PasswordRequiredException("A ZPAQ password may be required, or the archive may be damaged.", ex);
         }
         finally { Stop(); }
     }
 
-    public static ArchiveIndex OpenZpaqParts(IReadOnlyList<string> paths, CancellationToken token = default)
+    public static ArchiveIndex OpenZpaqParts(IReadOnlyList<string> paths, CancellationToken token = default, string? password = null)
     {
         if (paths.Count < 2) throw new ArgumentException("Select at least two ZPAQ volumes.", nameof(paths));
+        return OpenZpaqRevisionCore(paths, null, token, password);
+    }
+
+    public static ArchiveIndex OpenZpaqRevision(IReadOnlyList<string> paths, int revision, CancellationToken token = default, string? password = null)
+    {
+        if (revision < 1) throw new ArgumentOutOfRangeException(nameof(revision));
+        return OpenZpaqRevisionCore(paths, revision, token, password);
+    }
+
+    public static IReadOnlyList<ZpaqRevision> ListZpaqRevisions(IReadOnlyList<string> paths, CancellationToken token = default, string? password = null)
+    {
+        var revisions = new List<ZpaqRevision>();
+        var parts = ZpaqFiles(paths);
+        using var guard = new VolumeStream(parts);
+        using var output = new ZipArchive(Stream.Null, ZipArchiveMode.Create);
+        if (parts.Length == 1) ReadZpaq(parts[0].FullName, output, token, true, revisions: revisions, password: password);
+        else ReadZpaqParts(parts.Select(p => p.FullName).ToArray(), output, token, revisions: revisions, password: password);
+        return revisions.AsReadOnly();
+    }
+
+    private static FileInfo[] ZpaqFiles(IReadOnlyList<string> paths)
+    {
+        if (paths == null || paths.Count == 0) throw new ArgumentException("Select at least one ZPAQ file.", nameof(paths));
         var parts = paths.Select(p => new FileInfo(Path.GetFullPath(p))).ToArray();
-        var first = System.Text.RegularExpressions.Regex.Match(parts[0].FullName, @"^(.*?)([0-9]+)\.zpaq$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!first.Success || first.Groups[2].Value.Length < 2)
-            throw new InvalidDataException("ZPAQ volumes must have matching numbered names starting at 1.");
-        string prefix = first.Groups[1].Value;
-        int width = first.Groups[2].Value.Length;
-        for (int i = 0; i < parts.Length; i++)
+        if (parts.Length > 1)
         {
-            if (!parts[i].FullName.Equals(prefix + (i + 1).ToString("D" + width, CultureInfo.InvariantCulture) + ".zpaq", StringComparison.OrdinalIgnoreCase) || !parts[i].Exists || parts[i].Length == 0)
-                throw new InvalidDataException("Select consecutive ZPAQ volumes in order, beginning with volume 1.");
-            _ = parts[i].LastWriteTimeUtc;
+            var first = System.Text.RegularExpressions.Regex.Match(parts[0].FullName, @"^(.*?)([0-9]+)\.zpaq$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!first.Success || first.Groups[2].Value.Length < 2)
+                throw new InvalidDataException("ZPAQ volumes must have matching numbered names starting at 1.");
+            string prefix = first.Groups[1].Value;
+            int width = first.Groups[2].Value.Length;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!parts[i].FullName.Equals(prefix + (i + 1).ToString("D" + width, CultureInfo.InvariantCulture) + ".zpaq", StringComparison.OrdinalIgnoreCase) || !parts[i].Exists || parts[i].Length == 0)
+                    throw new InvalidDataException("Select consecutive ZPAQ volumes in order, beginning with volume 1.");
+                _ = parts[i].LastWriteTimeUtc;
+            }
         }
+        else if (!parts[0].Exists || parts[0].Length == 0) throw new InvalidDataException("Select a nonempty ZPAQ file.");
+        _ = parts[0].LastWriteTimeUtc;
+        return parts;
+    }
+
+    private static ArchiveIndex OpenZpaqRevisionCore(IReadOnlyList<string> paths, int? revision, CancellationToken token, string? password)
+    {
+        var parts = ZpaqFiles(paths);
+        if (password != null) return OpenProtectedZpaq(parts, revision, token, password);
         string temporary = Path.Combine(Path.GetTempPath(), "dancoolzip-" + Guid.NewGuid().ToString("N") + ".zip");
         FileStream? container = null;
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
-                ReadZpaqParts(parts.Select(p => p.FullName).ToArray(), zip, token);
+                if (parts.Length == 1) ReadZpaq(parts[0].FullName, zip, token, requireJournal: true, revision);
+                else ReadZpaqParts(parts.Select(p => p.FullName).ToArray(), zip, token, revision);
             using var index = Open(temporary, token: token);
             foreach (var part in parts)
             {
@@ -82,7 +130,7 @@ public static partial class ArchiveEngine
                     throw new IOException("The archive changed. Open it again before continuing.");
             }
             container = new FileStream(temporary, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, FileOptions.DeleteOnClose);
-            var result = new ArchiveIndex(parts[0], "ZPAQ", index.Items.ToList(), parts) { Container = container };
+            var result = new ArchiveIndex(parts[0], "ZPAQ", index.Items.ToList(), parts) { Container = container, Revision = revision };
             container = null;
             return result;
         }
@@ -91,7 +139,7 @@ public static partial class ArchiveEngine
 
     // Volumes have no archive identifier or total count. The caller must obtain an
     // explicit ordered selection rather than infer membership from filenames.
-    internal static void ReadZpaqParts(IReadOnlyList<string> paths, ZipArchive output, CancellationToken token)
+    internal static void ReadZpaqParts(IReadOnlyList<string> paths, ZipArchive output, CancellationToken token, int? revision = null, List<ZpaqRevision>? revisions = null, string? password = null)
     {
         if (paths.Count < 2 || paths.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Count)
             throw new ArgumentException("Select at least two distinct ZPAQ volumes in order.", nameof(paths));
@@ -112,18 +160,78 @@ public static partial class ArchiveEngine
                         combined.Write(buffer, 0, count);
                     }
                 }
-            ReadZpaq(temporary, output, token, requireJournal: true);
+            ReadZpaq(temporary, output, token, requireJournal: true, revision, revisions, password);
         }
         finally { File.Delete(temporary); }
+    }
+
+    private sealed class ZpaqSecretMemory : MemoryStream
+    {
+        private const int Limit = 128 * 1024 * 1024;
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (Position + count > Limit) throw new InvalidDataException("Protected ZPAQ exceeds 128 MiB.");
+            base.Write(buffer, offset, count);
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (Position + buffer.Length > Limit) throw new InvalidDataException("Protected ZPAQ exceeds 128 MiB.");
+            base.Write(buffer);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && TryGetBuffer(out var b)) CryptographicOperations.ZeroMemory(b.AsSpan());
+            base.Dispose(disposing);
+        }
+    }
+
+    private static ArchiveIndex OpenProtectedZpaq(FileInfo[] parts, int? revision, CancellationToken token, string password)
+    {
+        var memory = new MemoryStream();
+        try
+        {
+            using (var limited = new LimitedStream(memory, 128 * 1024 * 1024, token))
+            using (var zip = new ZipArchive(limited, ZipArchiveMode.Create, true))
+            {
+                if (parts.Length == 1) ReadZpaq(parts[0].FullName, zip, token, true, revision, password: password);
+                else ReadZpaqParts(parts.Select(p => p.FullName).ToArray(), zip, token, revision, password: password);
+            }
+            memory.Position = 0;
+            using var reader = ProtectedReader(memory);
+            var items = new List<ArchiveItem>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in reader.ArchiveFileData)
+            {
+                token.ThrowIfCancellationRequested();
+                if (IsRootMarker(entry.FileName, entry.IsDirectory)) continue;
+                string name = SafeName(entry.FileName);
+                if (!names.Add(name)) throw new InvalidDataException("Duplicate archive path.");
+                if (!entry.IsDirectory) files.Add(name);
+                items.Add(new(entry.Index, name, entry.IsDirectory, checked((long)entry.Size), entry.LastWriteTime, true));
+            }
+            CheckHeader(reader);
+            RejectFileParents(names, files);
+            foreach (var part in parts)
+            {
+                var current = new FileInfo(part.FullName);
+                if (!current.Exists || current.Length != part.Length || current.LastWriteTimeUtc != part.LastWriteTimeUtc)
+                    throw new IOException("The archive changed. Open it again before continuing.");
+            }
+            return new ArchiveIndex(parts[0], "ZPAQ", items, parts) { ProtectedContainer = memory, Revision = revision };
+        }
+        catch { CryptographicOperations.ZeroMemory(memory.GetBuffer()); memory.Dispose(); throw; }
     }
 
     private sealed record Fragment(long Position, int Length, byte[] Digest);
     private static readonly UTF8Encoding ZpaqNames = new(false, true);
 
-    // ZPAQ level 2, section 8. Apply revisions to the index in order. Only emit the latest live files.
-    internal static void ReadZpaqSegments(BinaryReader reader, ZipArchive output, Stream scratch, CancellationToken token, bool requireJournal = false)
+    // ZPAQ level 2, section 8. Validate every update, even when returning an earlier version.
+    internal static void ReadZpaqSegments(BinaryReader reader, ZipArchive output, Stream scratch, CancellationToken token, bool requireJournal = false, int? revision = null, List<ZpaqRevision>? revisions = null)
     {
         var index = new Dictionary<string, uint[]>(StringComparer.Ordinal);
+        Dictionary<string, uint[]>? selected = null;
+        int version = 0;
         var fragments = new Dictionary<uint, Fragment>();
         var pending = new Dictionary<uint, int>();
         string previous = "";
@@ -137,7 +245,7 @@ public static partial class ArchiveEngine
                 int nameSize = reader.ReadInt32();
                 if (nameSize == -1) break;
                 int commentSize = reader.ReadInt32(), size = reader.ReadInt32();
-                if (nameSize is < 0 or > 65535 || commentSize is < 0 or > 65535 || size is < 0 or > 268435456)
+                if (nameSize is < 0 or > 65535 || commentSize is < 0 or > 65535 || size is < 0 or > 268435456 || scratch is ZpaqSecretMemory && size > 128 * 1024 * 1024)
                     throw new InvalidDataException("Invalid ZPAQ segment size.");
                 byte[] metadata = new byte[nameSize + commentSize];
                 reader.BaseStream.ReadExactly(metadata);
@@ -171,6 +279,9 @@ public static partial class ArchiveEngine
                 switch (name[17])
                 {
                     case 'c':
+                        if (version == revision) selected = new Dictionary<string, uint[]>(index, StringComparer.Ordinal);
+                        version++;
+                        revisions?.Add(new ZpaqRevision(version, name.Substring(3, 14)));
                         if (pending.Count != 0 || size != 8 || BinaryPrimitives.ReadInt64LittleEndian(data) < 0)
                             throw new InvalidDataException("Incomplete ZPAQ transaction.");
                         break;
@@ -214,8 +325,12 @@ public static partial class ArchiveEngine
         }
         finally { current?.Dispose(); }
         if (journaling == null || pending.Count != 0) throw new InvalidDataException("Incomplete ZPAQ archive.");
+        if (version == revision) selected = new Dictionary<string, uint[]>(index, StringComparer.Ordinal);
+        if (revision != null && selected == null) throw new ArgumentOutOfRangeException(nameof(revision), "The requested ZPAQ revision does not exist.");
+        if (revisions != null && version == 0) throw new InvalidDataException("This ZPAQ file has no journal revisions.");
+        if (revisions != null && revision == null) return;
         var buffer = new byte[131072];
-        foreach (var (path, ids) in index)
+        foreach (var (path, ids) in selected ?? index)
         {
             token.ThrowIfCancellationRequested();
             using var dest = output.CreateEntry(path, CompressionLevel.NoCompression).Open();
