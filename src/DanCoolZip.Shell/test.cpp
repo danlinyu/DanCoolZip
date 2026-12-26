@@ -64,5 +64,5 @@ int wmain(int argc, wchar_t **argv)
     FreeLibrary(h);
     CoUninitialize();
     wprintf(L"children=%d visible_for_single_file=%d unload=ok\n", count, visible);
-    return count == 18 && visible == 5 ? 0 : 12;
+    return count == 15 && visible == 5 ? 0 : 12;
 }

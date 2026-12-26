@@ -67,9 +67,9 @@ public sealed class PeaProtectedTests
             const string password = "disposable-test-password";
             Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(last, password));
             File.WriteAllBytes(key, [0, 1, 2]);
-            Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(last, password, peaKeyFile: key));
+            Assert.Throws<PasswordRequiredException>(() => ArchiveEngine.Open(last, password, default, null, peaKeyFile: key));
             File.WriteAllBytes(key, Enumerable.Range(0, 48).Select(i => (byte)i).ToArray());
-            using var archive = ArchiveEngine.Open(last, password, peaKeyFile: key);
+            using var archive = ArchiveEngine.Open(last, password, default, null, peaKeyFile: key);
             Assert.Equal("known PEA test data\n"u8.ToArray(), ArchiveEngine.Preview(archive, Assert.Single(archive.Items).Id));
         }
         finally { folder.Delete(true); }

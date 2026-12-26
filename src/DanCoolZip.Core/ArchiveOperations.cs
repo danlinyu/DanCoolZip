@@ -76,8 +76,10 @@ public static partial class ArchiveEngine
             throw new InvalidDataException($"Archive cannot be read in full ({reader.ErrorFlags}).");
     }
 
-    public static ArchiveIndex Open(string path, string? password = null, CancellationToken token = default, int? codePage = null,
-        string? peaKeyFile = null)
+    public static ArchiveIndex Open(string path, string? password = null, CancellationToken token = default, int? codePage = null) =>
+        Open(path, password, token, codePage, null);
+
+    public static ArchiveIndex Open(string path, string? password, CancellationToken token, int? codePage, string? peaKeyFile)
     {
         token.ThrowIfCancellationRequested();
         var file = new FileInfo(FirstRarVolume(Path.GetFullPath(path), password));

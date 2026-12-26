@@ -6,7 +6,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.10.0</Version>
+    <Version>0.10.1</Version>
     <ApplicationIcon>DanCoolZip.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

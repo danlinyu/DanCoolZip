@@ -9,6 +9,7 @@
 #include <new>
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "advapi32.lib")
 static const CLSID CLSID_Command = {
     0x42dbe024, 0xab21, 0x44ec, {0x97, 0xa0, 0x38, 0xa8, 0xb4, 0x49, 0xe9, 0x05}};
 static HMODULE moduleHandle;
@@ -22,32 +23,36 @@ struct Entry
         Any,
         Single,
         Archive,
+        Archives,
         Zip,
         Bh,
         Multiple,
         File,
         FirstPart
     } mode;
+    const wchar_t *batchTitle = nullptr;
+    const wchar_t *batchVerb = nullptr;
 };
 using Mode = Entry::Mode;
-static const Entry entries[] = {{L"Compress with DanCoolZip", L"--compress", Mode::Any},
-                                {L"Create ZIP here", L"--quick-zip", Mode::Single},
-                                {L"Create 7z here", L"--quick-7z", Mode::Single},
-                                {L"Compress with custom name", L"--quick-custom", Mode::Single},
-                                {L"Open archive", L"--open", Mode::Archive},
-                                {L"Extract archive", L"--extract", Mode::Archive},
-                                {L"Extract here (smart)", L"--smart", Mode::Archive},
-                                {L"Test archive", L"--test", Mode::Archive},
-                                {L"Scan archive", L"--scan", Mode::Archive},
-                                {L"Repair ZIP archive", L"--repair", Mode::Zip},
-                                {L"Recover BH files to ZIP", L"--repair", Mode::Bh},
-                                {L"Extract archives", L"--batch-extract", Mode::Multiple},
-                                {L"Test archives", L"--batch-test", Mode::Multiple},
-                                {L"Scan archives", L"--batch-scan", Mode::Multiple},
-                                {L"Convert to ZIP archives", L"--batch-zip", Mode::Multiple},
-                                {L"Convert to 7z archives", L"--batch-7z", Mode::Multiple},
-                                {L"Split file", L"--split-file", Mode::File},
-                                {L"Join files", L"--join-file", Mode::FirstPart}};
+// Share three verbs between single and batch selections. Some Windows
+// shells limit how many subcommands they enumerate and show the last
+// command unconditionally, so the last action applies to every selection.
+static const Entry entries[] = {
+    {L"Create ZIP here", L"--quick-zip", Mode::Single},
+    {L"Create 7z here", L"--quick-7z", Mode::Single},
+    {L"Compress with custom name", L"--quick-custom", Mode::Single},
+    {L"Open archive", L"--open", Mode::Archive},
+    {L"Extract archive", L"--extract", Mode::Archives, L"Extract archives", L"--batch-extract"},
+    {L"Extract here (smart)", L"--smart", Mode::Archive},
+    {L"Test archive", L"--test", Mode::Archives, L"Test archives", L"--batch-test"},
+    {L"Scan archive", L"--scan", Mode::Archives, L"Scan archives", L"--batch-scan"},
+    {L"Repair ZIP archive", L"--repair", Mode::Zip},
+    {L"Recover BH files to ZIP", L"--repair", Mode::Bh},
+    {L"Convert to ZIP archives", L"--batch-zip", Mode::Multiple},
+    {L"Convert to 7z archives", L"--batch-7z", Mode::Multiple},
+    {L"Split file", L"--split-file", Mode::File},
+    {L"Join parts", L"--join-file", Mode::FirstPart},
+    {L"Compress with DanCoolZip", L"--compress", Mode::Any}};
 static std::wstring exePath()
 {
     wchar_t b[32768];
@@ -138,9 +143,9 @@ static bool allowed(Mode mode, const std::vector<std::wstring> &p)
         return false;
     if (mode == Mode::Any)
         return true;
-    if (mode == Mode::Multiple)
+    if (mode == Mode::Multiple || mode == Mode::Archives)
     {
-        if (p.size() < 2)
+        if (mode == Mode::Multiple && p.size() < 2)
             return false;
         for (auto &s : p)
             if (!archive(s) || !file(s))
@@ -170,6 +175,22 @@ static bool allowed(Mode mode, const std::vector<std::wstring> &p)
         return false;
     }
 }
+// The account-wide classic menu override makes Explorer combine packaged
+// commands with our registry submenu. The latter handles single items only.
+// Read the preference at query time so restoring the modern menu takes effect.
+static bool useClassic(IShellItemArray *selection)
+{
+    DWORD count = 0;
+    if (!selection || FAILED(selection->GetCount(&count)) || count != 1)
+        return false;
+    wchar_t value[256]{};
+    DWORD size = sizeof(value);
+    auto status = RegGetValueW(
+        HKEY_CURRENT_USER, LR"(Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32)",
+        nullptr, RRF_RT_REG_SZ, nullptr, value, &size);
+    return status == ERROR_SUCCESS && value[0] == 0;
+}
+
 class Command;
 class Enumerator : public IEnumExplorerCommand
 {
@@ -271,9 +292,16 @@ class Command : public IExplorerCommand
             delete this;
         return n;
     }
-    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray *, LPWSTR *out) override
+    HRESULT STDMETHODCALLTYPE GetTitle(IShellItemArray *selection, LPWSTR *out) override
     {
-        return SHStrDupW(index < 0 ? L"DanCoolZip" : entries[index].title, out);
+        if (!out)
+            return E_POINTER;
+        if (index < 0)
+            return SHStrDupW(L"DanCoolZip", out);
+        const auto &entry = entries[index];
+        DWORD count = 0;
+        bool batch = entry.batchTitle && selection && SUCCEEDED(selection->GetCount(&count)) && count > 1;
+        return SHStrDupW(batch ? entry.batchTitle : entry.title, out);
     }
     HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray *, LPWSTR *out) override
     {
@@ -311,7 +339,7 @@ class Command : public IExplorerCommand
             return E_POINTER;
         if (index < 0)
         {
-            *s = ECS_ENABLED;
+            *s = useClassic(a) ? ECS_HIDDEN : ECS_ENABLED;
             return S_OK;
         }
         if (!slow)
@@ -332,7 +360,9 @@ class Command : public IExplorerCommand
             auto exe = exePath();
             if (exe.empty())
                 return E_FAIL;
-            std::wstring cmd = quote(exe) + L" " + entries[index].verb;
+            const auto &entry = entries[index];
+            const auto verb = p.size() > 1 && entry.batchVerb ? entry.batchVerb : entry.verb;
+            std::wstring cmd = quote(exe) + L" " + verb;
             for (const auto &s : p)
             {
                 cmd += L" " + quote(s);
@@ -342,7 +372,8 @@ class Command : public IExplorerCommand
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+            if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si,
+                                &pi))
                 return HRESULT_FROM_WIN32(GetLastError());
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);

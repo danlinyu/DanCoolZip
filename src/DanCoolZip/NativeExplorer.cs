@@ -63,7 +63,7 @@ internal static class NativeExplorer
         {
             using var process = Process.Start(start)!;
             var errors = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(60000))
+            if (!process.WaitForExit(180000))
             {
                 process.Kill();
                 return "Windows timed out while updating the Explorer menu. Check the menu before trying again.";
