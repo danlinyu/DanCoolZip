@@ -48,6 +48,7 @@ public sealed class BhTests : IDisposable
             Assert.Equal("123456789"u8.ToArray(), ArchiveEngine.Preview(archive, item.Id));
         }
         Assert.Equal(3, ArchiveEngine.InspectBhMethods(path)[8]);
+        Assert.Equal((1, 2), ArchiveEngine.TestRepair(path));
         var result = ArchiveEngine.RepairToZip(path, Path.Combine(root.FullName, "only-once.zip"));
         Assert.Equal((1, 2), (result.Recovered, result.Skipped));
         input[^1] ^= 1;
@@ -239,7 +240,10 @@ public sealed class BhTests : IDisposable
             .. Record("two"u8.ToArray(), 8), .. Record("cut"u8.ToArray())[..^2]];
         File.WriteAllBytes(path, data);
         Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
+        var preview = ArchiveEngine.TestRepair(path);
+        Assert.False(File.Exists(dest));
         var result = ArchiveEngine.RepairToZip(path, dest);
+        Assert.Equal(preview, (result.Recovered, result.Skipped));
         Assert.Equal((2, 3), (result.Recovered, result.Skipped));
         Assert.Equal(data, File.ReadAllBytes(path));
         using var archive = ArchiveEngine.Open(dest);

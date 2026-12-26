@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using DanCoolZip.Core;
@@ -9,15 +8,21 @@ using Microsoft.Win32;
 
 namespace DanCoolZip;
 
+internal enum BatchAction { Test, Extract, Scan, ConvertZip, Convert7z }
+
 public partial class BatchWindow : Window
 {
+
     sealed class Row(string path) : INotifyPropertyChanged
     {
         public string Path { get; } = path;
         public string FileName => System.IO.Path.GetFileName(Path);
-        const string Extracted = "Extracted to ";
-        public string Summary => Result.StartsWith(Extracted, StringComparison.Ordinal) ?
-            Extracted + System.IO.Path.GetFileName(Result[Extracted.Length..]) : Result;
+        public string Summary => Result switch
+        {
+            var s when s.StartsWith("Extracted to ", StringComparison.Ordinal) => "Extracted to " + System.IO.Path.GetFileName(s["Extracted to ".Length..]),
+            var s when s.StartsWith("Converted to ", StringComparison.Ordinal) => "Converted to " + System.IO.Path.GetFileName(s["Converted to ".Length..]),
+            _ => Result
+        };
         string result = "Waiting";
         public string Result { get => result; set { result = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Result))); PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Summary))); } }
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -30,13 +35,13 @@ public partial class BatchWindow : Window
 
     readonly bool scanBeforeExtract;
 
-    internal BatchWindow(IEnumerable<string> paths, string action = "Test", bool scanBeforeExtract = false)
+    internal BatchWindow(IEnumerable<string> paths, BatchAction action = BatchAction.Test, bool scanBeforeExtract = false)
     {
         this.scanBeforeExtract = scanBeforeExtract;
         InitializeComponent();
         Sources.ItemsSource = rows;
         Add(paths);
-        Action.SelectedIndex = action.Equals("Extract", StringComparison.OrdinalIgnoreCase) ? 1 : action.Equals("Scan", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+        Action.SelectedIndex = (int)action;
         Folder.Text = rows.Count > 0 ? System.IO.Path.GetDirectoryName(rows[0].Path) ?? "" : "";
     }
 
@@ -53,23 +58,41 @@ public partial class BatchWindow : Window
     void RemoveClick(object sender, RoutedEventArgs e) { if (active == null) foreach (Row row in Sources.SelectedItems.Cast<Row>().ToArray()) rows.Remove(row); }
     void ClearClick(object sender, RoutedEventArgs e) { if (active == null) rows.Clear(); }
     void OnDrop(object sender, DragEventArgs e) { if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) Add(paths); }
-    void BrowseClick(object sender, RoutedEventArgs e) { var d = new OpenFolderDialog { Title = "Choose extraction parent folder" }; if (d.ShowDialog(this) == true) Folder.Text = d.FolderName; }
-    void ActionChanged(object sender, SelectionChangedEventArgs e) { if (Folder != null) Folder.IsEnabled = Browse.IsEnabled = Action.SelectedIndex == 1 && active == null; }
+    void BrowseClick(object sender, RoutedEventArgs e) { var d = new OpenFolderDialog { Title = "Choose destination folder" }; if (d.ShowDialog(this) == true) Folder.Text = d.FolderName; }
+    static bool NeedsFolder(BatchAction action) => action is BatchAction.Extract or BatchAction.ConvertZip or BatchAction.Convert7z;
+    void ActionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Folder != null) Folder.IsEnabled = Browse.IsEnabled = NeedsFolder((BatchAction)Action.SelectedIndex) && active == null;
+    }
     void CancelClick(object sender, RoutedEventArgs e) { if (active == null) Close(); else { active.Cancel(); Cancel.IsEnabled = false; Status.Text = "Canceling…"; } }
     void OnClosing(object? sender, CancelEventArgs e) { if (active != null) { e.Cancel = true; closing = true; active.Cancel(); Status.Text = "Canceling…"; } }
 
     async void RunClick(object sender, RoutedEventArgs e)
     {
         if (active != null || rows.Count == 0) return;
-        int action = Action.SelectedIndex;
+        var action = (BatchAction)Action.SelectedIndex;
         string parent = Folder.Text.Trim();
-        if (action == 1 && !Directory.Exists(parent)) { MessageBox.Show(this, "Choose an existing extraction parent folder.", "Batch operations"); return; }
+        if (NeedsFolder(action) && !Directory.Exists(parent)) { MessageBox.Show(this, "Choose an existing destination folder.", "Batch operations"); return; }
+        var destinations = new Dictionary<Row, string>();
+        if (action is BatchAction.ConvertZip or BatchAction.Convert7z)
+        {
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var extension = action == BatchAction.ConvertZip ? ".zip" : ".7z";
+            foreach (var row in rows)
+            {
+                var stem = System.IO.Path.GetFileNameWithoutExtension(row.Path);
+                string destination = System.IO.Path.Combine(parent, stem + extension);
+                for (int suffix = 1; System.IO.Path.Exists(destination) || !reserved.Add(destination); suffix++)
+                    destination = System.IO.Path.Combine(parent, $"{stem} ({suffix}){extension}");
+                destinations.Add(row, destination);
+            }
+        }
         using var cts = new CancellationTokenSource();
         active = cts;
         Run.IsEnabled = Action.IsEnabled = Folder.IsEnabled = Browse.IsEnabled = false;
         Cancel.Content = "Cancel";
         foreach (var row in rows) row.Result = "Waiting";
-        int next = 0, completed = 0;
+        int next = 0, completed = 0, unsuccessful = 0;
         Meter.Value = 0;
         using var prompt = new SemaphoreSlim(1);
         async Task Worker()
@@ -79,13 +102,14 @@ public partial class BatchWindow : Window
                 var row = rows[next++];
                 row.Result = "Working…";
                 string? password = null;
+                bool success = false;
                 try
                 {
                     while (true)
                     {
                         try
                         {
-                            row.Result = await Task.Run(() => Process(row.Path, action, parent, password, cts.Token));
+                            (row.Result, success) = await Task.Run(() => Process(row.Path, action, parent, destinations.GetValueOrDefault(row), password, cts.Token));
                             break;
                         }
                         catch (PasswordRequiredException)
@@ -100,9 +124,10 @@ public partial class BatchWindow : Window
                 }
                 catch (OperationCanceledException) { row.Result = "Canceled"; }
                 catch (Exception ex) { row.Result = "Failed: " + ex.Message; }
+                if (!success && !cts.IsCancellationRequested) unsuccessful++;
                 completed++;
                 Meter.Value = 100.0 * completed / rows.Count;
-                Status.Text = $"{completed} of {rows.Count} completed";
+                Status.Text = $"{completed} of {rows.Count} processed" + (unsuccessful == 0 ? "" : $". {unsuccessful} failed, skipped or blocked.");
             }
         }
         try { await Task.WhenAll(Enumerable.Range(0, Math.Min(3, rows.Count)).Select(_ => Worker())); }
@@ -110,31 +135,38 @@ public partial class BatchWindow : Window
         {
             foreach (var row in rows.Where(r => r.Result == "Waiting")) row.Result = "Canceled";
             active = null; Run.IsEnabled = Action.IsEnabled = Cancel.IsEnabled = true;
-            Folder.IsEnabled = Browse.IsEnabled = action == 1; Cancel.Content = "Close";
+            Folder.IsEnabled = Browse.IsEnabled = NeedsFolder(action);
+            Cancel.Content = "Close";
             if (cts.IsCancellationRequested) Status.Text = $"Canceled. {completed} of {rows.Count} processed.";
             if (closing) Close();
         }
     }
 
-    string Process(string path, int action, string parent, string? password, CancellationToken token)
+    (string Message, bool Success) Process(string path, BatchAction action, string parent, string? destination, string? password, CancellationToken token)
     {
-        var archive = ArchiveEngine.Open(path, password, token);
-        try
+        using var archive = ArchiveEngine.Open(path, password, token);
+        if (destination != null && archive.Items.Any(i => i.Encrypted))
+            return ("Failed: conversion would remove encryption.", false);
+        if (scanBeforeExtract && NeedsFolder(action))
         {
-            if (action == 1)
-            {
-                if (scanBeforeExtract)
-                {
-                    var scan = ArchiveEngine.Scan(archive, password, null, token);
-                    if (scan.BlockedPath != null) return "Extraction blocked by antivirus. " + scan.BlockedPath;
-                }
-                return "Extracted to " + ArchiveEngine.Extract(archive, null, parent, password, null, token);
-            }
-            if (action == 0) { ArchiveEngine.Test(archive, password, null, token); return archive.MissingBhChecksums ? "Sizes match. No FilZip checksums." : "Test passed"; }
-            var result = ArchiveEngine.Scan(archive, password, null, token);
-            if (result.BlockedPath != null) return (result.BlockedByPolicy ? "Blocked by policy: " : "Threat detected: ") + result.BlockedPath;
-            return result.FilesScanned == 0 ? "No nonempty files to scan" : $"No threats reported ({result.FilesScanned} files)";
+            var scan = ArchiveEngine.Scan(archive, password, null, token);
+            if (scan.BlockedPath != null) return ("Blocked by antivirus. " + scan.BlockedPath, false);
         }
-        finally { archive.Dispose(); }
+        if (action == BatchAction.Extract)
+            return ("Extracted to " + ArchiveEngine.Extract(archive, null, parent, password, null, token), true);
+        if (destination != null)
+        {
+            var format = action == BatchAction.ConvertZip ? ArchiveKind.Zip : ArchiveKind.SevenZip;
+            ArchiveEngine.ConvertArchive(archive, destination, format, token: token);
+            return ("Converted to " + destination, true);
+        }
+        if (action == BatchAction.Test)
+        {
+            ArchiveEngine.Test(archive, password, null, token);
+            return (archive.MissingBhChecksums ? "Sizes match. No FilZip checksums." : "Test passed", true);
+        }
+        var result = ArchiveEngine.Scan(archive, password, null, token);
+        if (result.BlockedPath != null) return ((result.BlockedByPolicy ? "Blocked by policy: " : "Threat detected: ") + result.BlockedPath, false);
+        return (result.FilesScanned == 0 ? "No nonempty files to scan" : $"No threats reported ({result.FilesScanned} files)", true);
     }
 }

@@ -99,6 +99,12 @@ internal static class CommandLine
                     : ArchiveEngine.CreateSplit(output, inputs, OutputFormat(output), PackingLevel.Normal, bytes));
                 return 0;
             }
+            if (args is ["repair-test", var candidate])
+            {
+                var (recoverable, skipped) = ArchiveEngine.TestRepair(candidate);
+                Console.WriteLine($"{recoverable} recoverable, {skipped} skipped.");
+                return recoverable == 0 ? 1 : skipped == 0 ? 0 : 3;
+            }
             if (args is ["repair", var damaged, var recovered])
             {
                 var result = ArchiveEngine.RepairToZip(damaged, recovered);
@@ -151,6 +157,7 @@ internal static class CommandLine
                 DanCoolZip --cli split-file SOURCE OUTPUT_BASE BYTES
                 DanCoolZip --cli join-file FIRST.001 OUTPUT
                 DanCoolZip --cli merge keep-both|skip|overwrite ARCHIVE EXISTING_FOLDER
+                DanCoolZip --cli repair-test ARCHIVE
                 DanCoolZip --cli repair|convert ARCHIVE NEW_OUTPUT
                 """);
             return args is ["help"] ? 0 : 2;

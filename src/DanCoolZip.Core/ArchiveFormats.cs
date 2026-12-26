@@ -38,7 +38,8 @@ public static class ArchiveFormats
     internal static string Stem(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
-        if (name.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || ArchiveEngine.IsNumbered(path))
+        if (name.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || ArchiveEngine.IsNumbered(path) ||
+            path.EndsWith(".000001.pea", StringComparison.OrdinalIgnoreCase))
             name = Path.GetFileNameWithoutExtension(name);
         return name;
     }
@@ -135,7 +136,7 @@ public static partial class ArchiveEngine
     }
 
     // Hold a private temporary file until this archive view closes. Each operation gets its own read position.
-    private static FileStream? PrepareContainer(FileInfo file, string codec, CancellationToken token, int? codePage)
+    private static FileStream? PrepareContainer(FileInfo file, VolumeStream guard, string codec, CancellationToken token, int? codePage)
     {
         var extension = file.Extension.ToLowerInvariant();
         bool legacy = extension is ".bh" or ".zpaq" or ".pea" or ".deb" or ".egg" or ".alz" or ".asar" or ".uu" or ".uue" or ".xxe";
@@ -150,6 +151,12 @@ public static partial class ArchiveEngine
             else if (disc) ConvertDiscImage(file.FullName, path, token);
             else if (extension == ".ace") ConvertAce(file.FullName, path, token, codePage);
             else if (uncommon) ConvertUncommon(file.FullName, path, token);
+            else if (extension == ".pea")
+            {
+                using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+                ReadPea(guard, zip, token);
+            }
             else if (legacy) ConvertLegacy(file.FullName, path, token, codePage);
             else
             {

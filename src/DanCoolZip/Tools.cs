@@ -23,9 +23,16 @@ public partial class MainWindow
             await QuickCreateAsync(source, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
             return;
         }
-        if (args is ["--batch" or "--batch-test" or "--batch-scan" or "--batch-extract", ..])
+        if (args is ["--batch" or "--batch-test" or "--batch-scan" or "--batch-extract" or "--batch-zip" or "--batch-7z", ..])
         {
-            ShowBatch(args[1..], args[0] switch { "--batch-scan" => "Scan", "--batch-extract" => "Extract", _ => "Test" });
+            ShowBatch(args[1..], args[0] switch
+            {
+                "--batch-scan" => BatchAction.Scan,
+                "--batch-extract" => BatchAction.Extract,
+                "--batch-zip" => BatchAction.ConvertZip,
+                "--batch-7z" => BatchAction.Convert7z,
+                _ => BatchAction.Test
+            });
             return;
         }
         if (args is ["--compress", ..] && args.Length > 1)
@@ -130,20 +137,53 @@ public partial class MainWindow
 
     private void PasswordsClick(object sender, RoutedEventArgs e) => PasswordWindow.Choose(this, false);
 
+    private string? PickRepairSource()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a damaged archive",
+            Filter = "ZIP, ZIPX, split ZIP and BH archives|*.zip;*.zipx;*.z01;*.zip.001;*.bh|All files|*.*"
+        };
+        if (browser?.Archive is { Format: "ZIP" or "BH" } archive)
+            dialog.FileName = archive.FilePath;
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
     private async void RepairClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "Choose a damaged archive", Filter = "ZIP, ZIPX and BH archives|*.zip;*.zipx;*.bh|All files|*.*" };
-        if (browser?.Archive is { Format: "ZIP" or "BH", IsSplit: false } archive)
-            dialog.FileName = archive.FilePath;
-        if (dialog.ShowDialog(this) == true) await ChooseRepairAsync(dialog.FileName);
+        if (PickRepairSource() is { } path) await ChooseRepairAsync(path);
+    }
+
+    private async void TestRepairClick(object sender, RoutedEventArgs e)
+    {
+        if (PickRepairSource() is not { } path) return;
+        bool save = false;
+        await RunAsync("Checking recoverable files", path, browser?.Archive.FilePath == path ? password : null, (_, progress, token) =>
+        {
+            var (recoverable, skipped) = ArchiveEngine.TestRepair(path, progress, token);
+            return () =>
+            {
+                var summary = $"Recoverable files: {recoverable:N0}. Skipped entries: {skipped:N0}.";
+                SetStatus(summary);
+                if (recoverable == 0)
+                    MessageBox.Show(this, "No intact, supported, unencrypted files were found.", "Test repair");
+                else
+                    save = MessageBox.Show(this, $"{summary}\n\nSave the verified files to a new ZIP?", "Test repair",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            };
+        });
+        if (save) await ChooseRepairAsync(path);
     }
 
     private async Task ChooseRepairAsync(string source)
     {
+        string name = Path.GetFileNameWithoutExtension(source);
+        if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && Path.GetExtension(source).TrimStart('.').All(char.IsAsciiDigit))
+            name = Path.GetFileNameWithoutExtension(name);
         var dialog = new SaveFileDialog
         {
             Title = "Save recovered files in a new ZIP",
-            FileName = Path.GetFileNameWithoutExtension(source) + ".repaired.zip",
+            FileName = name + ".repaired.zip",
             InitialDirectory = Path.GetDirectoryName(source),
             AddExtension = true,
             DefaultExt = ".zip",

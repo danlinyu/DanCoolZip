@@ -24,22 +24,28 @@ internal sealed class ZipNames
         return Read(input, requested);
     }
 
-    internal static ZipNames? Read(Stream input, int? requested, long[]? diskOffsets = null,
-        Func<int, ZipNames?>? readDisks = null)
+    internal static ReadOnlySpan<byte> EndRecord(Stream input)
     {
-        if (input.Length < 22) return null;
-        bool startsWithZip = input.ReadByte() == 'P' && input.ReadByte() == 'K';
         int length = (int)Math.Min(input.Length, 65557);
         input.Position = input.Length - length;
         var tail = new byte[length];
         input.ReadExactly(tail);
         int end = tail.AsSpan().LastIndexOf("PK\x05\x06"u8);
-        if (end < 0 || end > length - 22) return null;
+        if (end < 0 || end > length - 22) return [];
         var eocd = tail.AsSpan(end);
+        return BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]) == eocd.Length - 22 ? eocd : [];
+    }
+
+    internal static ZipNames? Read(Stream input, int? requested, long[]? diskOffsets = null,
+        Func<int, ZipNames?>? readDisks = null)
+    {
+        if (input.Length < 22) return null;
+        bool startsWithZip = input.ReadByte() == 'P' && input.ReadByte() == 'K';
+        var eocd = EndRecord(input);
+        if (eocd.IsEmpty) return null;
         int disk = BinaryPrimitives.ReadUInt16LittleEndian(eocd[4..]);
         int directoryDisk = BinaryPrimitives.ReadUInt16LittleEndian(eocd[6..]);
-        if (disk == 0 && !startsWithZip || directoryDisk > disk ||
-            BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]) != eocd.Length - 22) return null;
+        if (disk == 0 && !startsWithZip || directoryDisk > disk) return null;
         if (disk != 0 && diskOffsets == null) return readDisks?.Invoke(disk);
         if (disk != 0 && diskOffsets?.Length != disk + 2) return null;
         long count = BinaryPrimitives.ReadUInt16LittleEndian(eocd[10..]);
@@ -47,7 +53,7 @@ internal sealed class ZipNames
         if (count == ushort.MaxValue || offset == uint.MaxValue || BinaryPrimitives.ReadUInt32LittleEndian(eocd[12..]) == uint.MaxValue)
         {
             if (disk != 0) return null;
-            long endPosition = input.Length - length + end;
+            long endPosition = input.Length - eocd.Length;
             if (endPosition < 20) return null;
             Span<byte> locator = stackalloc byte[20];
             input.Position = endPosition - 20;

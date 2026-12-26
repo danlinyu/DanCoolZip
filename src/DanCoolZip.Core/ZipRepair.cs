@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.IO.Hashing;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace DanCoolZip.Core;
 
@@ -21,125 +22,205 @@ public static partial class ArchiveEngine
         destination = Path.GetFullPath(destination);
         if (source.Equals(destination, StringComparison.OrdinalIgnoreCase) || File.Exists(destination) || Directory.Exists(destination))
             throw new IOException("Choose a new file for the recovered ZIP.");
+        CheckRepairDestination(destination);
         string folder = Path.GetDirectoryName(destination)!;
         string stage = Path.Combine(folder, ".dancoolzip-" + Guid.NewGuid().ToString("N") + ".tmp");
         string payload = stage + ".data";
+        var parts = RepairParts(source);
+        using var input = new VolumeStream(parts);
+        try
+        {
+            int recovered, skipped;
+            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
+                (recovered, skipped) = RecoverFiles(input, source, zip, payload, progress, token);
+            if (recovered == 0) throw new InvalidDataException("No intact, supported, unencrypted files were found.");
+            progress?.Report(new("Checking the recovered ZIP"));
+            using var check = Open(stage, token: token);
+            Test(check, token: token);
+            var zone = parts.Select(p => ReadInternetZone(p.FullName)).FirstOrDefault(mark => mark != null);
+            if (zone != null) File.WriteAllBytes(stage + ":Zone.Identifier", zone);
+            token.ThrowIfCancellationRequested();
+            CheckRepairDestination(destination);
+            File.Move(stage, destination, false);
+            return new ZipRepairResult(destination, recovered, skipped);
+        }
+        finally { if (File.Exists(stage)) File.Delete(stage); }
+    }
+
+    public static (int Recoverable, int Skipped) TestRepair(string source,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        source = Path.GetFullPath(source);
+        using var input = new VolumeStream(RepairParts(source));
+        return RecoverFiles(input, source, null, null, progress, token);
+    }
+
+    // A preview performs the same decoding, path checks and CRC checks without creating any files.
+    private static (int Recovered, int Skipped) RecoverFiles(Stream input, string source, ZipArchive? zip,
+        string? payload, IProgress<ArchiveProgress>? progress, CancellationToken token)
+    {
+        if (Path.GetExtension(source).Equals(".bh", StringComparison.OrdinalIgnoreCase))
+            return ReadBh(input, zip, token, null, recover: true, progress: progress);
+
+        using var reader = new BinaryReader(input, Encoding.UTF8, true);
         int recovered = 0, skipped = 0;
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var explicitFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new byte[131072];
-        using var input = File.OpenRead(source);
-        try
+        while (FindRecord(input, buffer, false, token) == LocalHeader && input.Length - input.Position >= 30)
         {
-            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
-            using (var reader = new BinaryReader(input, Encoding.UTF8, true))
+            long start = input.Position;
+            token.ThrowIfCancellationRequested();
+            var entry = ReadLocalEntry(reader, buffer, token);
+            if (entry == null)
             {
-                if (Path.GetExtension(source).Equals(".bh", StringComparison.OrdinalIgnoreCase))
+                skipped++;
+                input.Position = start + 4;
+                continue;
+            }
+            var (name, directory, method, date, crc, compressed, size, dataStart, next) = entry;
+            input.Position = next;
+            if (name == null || files.Contains(name) || explicitFolders.Contains(name) ||
+                !directory && folders.Contains(name) || Parents(name).Any(files.Contains))
+            {
+                skipped++;
+                continue;
+            }
+            if (directory)
+            {
+                if (size != 0 || crc != 0) { skipped++; continue; }
+                if (zip != null)
                 {
-                    (recovered, skipped) = ReadBh(input, zip, token, null, recover: true, progress: progress);
+                    var dir = zip.CreateEntry(name + "/");
+                    if (date.HasValue) dir.LastWriteTime = date.Value;
                 }
-                else while (FindRecord(input, buffer, false, token) == LocalHeader && input.Length - input.Position >= 30)
+                explicitFolders.Add(name);
+                folders.Add(name);
+                foreach (var parent in Parents(name)) folders.Add(parent);
+                continue;
+            }
+
+            progress?.Report(new(name, (int)(100.0 * start / input.Length)));
+            using var temp = payload == null ? null : new FileStream(payload, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                81920, FileOptions.DeleteOnClose);
+            try
+            {
+                // The old ZIP codecs need the flags in the local header, especially Implode.
+                bool legacy = method is >= 1 and <= 6;
+                input.Position = legacy ? start : dataStart;
+                using var bounded = new RepairInput(input, dataStart + compressed - input.Position);
+                using var record = legacy ? SharpCompress.Readers.Zip.ZipReader.OpenReader(bounded) : null;
+                using Stream decoded = method switch
                 {
-                    long start = input.Position;
+                    0 => bounded,
+                    >= 1 and <= 6 when record!.MoveToNextEntry() => record.OpenEntryStream(),
+                    8 => new DeflateStream(bounded, CompressionMode.Decompress),
+                    9 => new SharpCompress.Providers.Default.Deflate64CompressionProvider().CreateDecompressStream(bounded),
+                    12 => SharpCompress.Compressors.BZip2.BZip2Stream.Create(bounded, SharpCompress.Compressors.CompressionMode.Decompress, true),
+                    14 => ZipLzma(bounded, size),
+                    93 => new ZstdSharp.DecompressionStream(bounded, checkEndOfStream: true),
+                    95 => new SharpCompress.Compressors.Xz.XZStream(bounded),
+                    _ => throw new InvalidDataException()
+                };
+                var checksum = new Crc32();
+                long written = 0;
+                int n;
+                while ((n = decoded.Read(buffer)) > 0)
+                {
                     token.ThrowIfCancellationRequested();
-                    var entry = ReadLocalEntry(reader, buffer, token);
-                    if (entry == null)
-                    {
-                        skipped++;
-                        input.Position = start + 4;
-                        continue;
-                    }
-                    var (name, directory, method, date, crc, compressed, size, dataStart, next) = entry;
-                    input.Position = next;
-                    if (name == null || files.Contains(name) || explicitFolders.Contains(name) ||
-                        !directory && folders.Contains(name) || Parents(name).Any(files.Contains))
-                    {
-                        skipped++;
-                        continue;
-                    }
-                    if (directory)
-                    {
-                        if (size != 0 || crc != 0) { skipped++; continue; }
-                        var dir = zip.CreateEntry(name + "/");
-                        if (date.HasValue) dir.LastWriteTime = date.Value;
-                        explicitFolders.Add(name);
-                        folders.Add(name);
-                        foreach (var parent in Parents(name)) folders.Add(parent);
-                        continue;
-                    }
+                    if (n > size - written) throw new InvalidDataException();
+                    checksum.Append(buffer.AsSpan(0, n));
+                    written += n;
+                    temp?.Write(buffer, 0, n);
+                }
+                if (written != size || checksum.GetCurrentHashAsUInt32() != crc)
+                    throw new InvalidDataException();
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or ZstdSharp.ZstdException
+                or SharpCompress.Common.SharpCompressException)
+            {
+                skipped++;
+                // A damaged compressed length may span the next local header.
+                input.Position = dataStart;
+                continue;
+            }
 
-                    progress?.Report(new(name, (int)(100.0 * start / input.Length)));
-                    using var temp = new FileStream(payload, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
-                        81920, FileOptions.DeleteOnClose);
-                    try
-                    {
-                        // The old ZIP codecs need the flags in the local header, especially Implode.
-                        bool legacy = method is >= 1 and <= 6;
-                        input.Position = legacy ? start : dataStart;
-                        using var bounded = new RepairInput(input, dataStart + compressed - input.Position);
-                        using var record = legacy ? SharpCompress.Readers.Zip.ZipReader.OpenReader(bounded) : null;
-                        using Stream decoded = method switch
-                        {
-                            0 => bounded,
-                            >= 1 and <= 6 when record!.MoveToNextEntry() => record.OpenEntryStream(),
-                            8 => new DeflateStream(bounded, CompressionMode.Decompress),
-                            9 => new SharpCompress.Providers.Default.Deflate64CompressionProvider().CreateDecompressStream(bounded),
-                            12 => SharpCompress.Compressors.BZip2.BZip2Stream.Create(bounded, SharpCompress.Compressors.CompressionMode.Decompress, true),
-                            14 => ZipLzma(bounded, size),
-                            93 => new ZstdSharp.DecompressionStream(bounded, checkEndOfStream: true),
-                            95 => new SharpCompress.Compressors.Xz.XZStream(bounded),
-                            _ => throw new InvalidDataException()
-                        };
-                        var checksum = new Crc32();
-                        int n;
-                        while ((n = decoded.Read(buffer)) > 0)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            if (n > size - temp.Position) throw new InvalidDataException();
-                            checksum.Append(buffer.AsSpan(0, n));
-                            temp.Write(buffer, 0, n);
-                        }
-                        if (temp.Length != size || checksum.GetCurrentHashAsUInt32() != crc)
-                            throw new InvalidDataException();
-                    }
-                    catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or ZstdSharp.ZstdException
-                        or SharpCompress.Common.SharpCompressException)
-                    {
-                        skipped++;
-                        // A damaged compressed length may span the next local header.
-                        input.Position = dataStart;
-                        continue;
-                    }
-
-                    input.Position = next;
-                    var restored = zip.CreateEntry(name, CompressionLevel.Optimal);
-                    if (date.HasValue) restored.LastWriteTime = date.Value;
-                    temp.Position = 0;
-                    using var target = restored.Open();
-                    int read;
-                    while ((read = temp.Read(buffer)) > 0)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        target.Write(buffer, 0, read);
-                    }
-                    files.Add(name);
-                    foreach (var parent in Parents(name)) folders.Add(parent);
-                    recovered++;
+            input.Position = next;
+            if (zip != null && temp != null)
+            {
+                var restored = zip.CreateEntry(name, CompressionLevel.Optimal);
+                if (date.HasValue) restored.LastWriteTime = date.Value;
+                temp.Position = 0;
+                using var target = restored.Open();
+                int read;
+                while ((read = temp.Read(buffer)) > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    target.Write(buffer, 0, read);
                 }
             }
-            if (recovered == 0) throw new InvalidDataException("No intact, supported, unencrypted files were found.");
-            progress?.Report(new("Checking the recovered ZIP"));
-            using var check = Open(stage, token: token);
-            Test(check, token: token);
-            var zone = ReadInternetZone(source);
-            if (zone != null) File.WriteAllBytes(stage + ":Zone.Identifier", zone);
-            token.ThrowIfCancellationRequested();
-            File.Move(stage, destination, false);
-            return new ZipRepairResult(destination, recovered, skipped);
+            files.Add(name);
+            foreach (var parent in Parents(name)) folders.Add(parent);
+            recovered++;
         }
-        finally { if (File.Exists(stage)) File.Delete(stage); }
+        return (recovered, skipped);
+    }
+
+    private static readonly Regex NumberedZip = new(@"^(.*\.zip)\.[0-9]{3,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex ZipDisk = new(@"^(.*)\.z([0-9]{2,})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static IEnumerable<(string Path, int Number)> RepairDisks(string prefix)
+    {
+        foreach (var path in Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(prefix)!))
+        {
+            var disk = ZipDisk.Match(path);
+            if (disk.Success && disk.Groups[1].Value.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+                yield return (path, int.TryParse(disk.Groups[2].Value, out int n) ? n : 0);
+        }
+    }
+
+    private static FileInfo[] RepairParts(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("Source archive not found.", path);
+        if (NumberedZip.IsMatch(path)) return DiscoverParts(path);
+        var disk = ZipDisk.Match(path);
+        if (!disk.Success && !path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return [new(path)];
+        string prefix = disk.Success ? disk.Groups[1].Value : path[..^4];
+        var parts = RepairDisks(prefix).OrderBy(x => x.Number).ToArray();
+        string last = disk.Success ? prefix + ".zip" : path;
+        if (!File.Exists(last)) throw new InvalidDataException("Missing the final ZIP volume.");
+
+        // An ordinary ZIP can share a basename with an unrelated set of parts.
+        using var tail = File.OpenRead(last);
+        var end = ZipNames.EndRecord(tail);
+        if (!end.IsEmpty)
+        {
+            int expected = BinaryPrimitives.ReadUInt16LittleEndian(end[4..]);
+            if (expected == 0 && !disk.Success) return [new(path)];
+            if (expected != ushort.MaxValue && expected != parts.Length)
+                throw new InvalidDataException("ZIP volume count does not match the final directory.");
+        }
+        if (parts.Length == 0 && !disk.Success) return [new(path)];
+        if (parts.Length == 0 || parts.Where((x, i) => x.Number != i + 1).Any())
+            throw new InvalidDataException("ZIP volumes are missing or incorrectly numbered.");
+        var files = parts.Select(x => new FileInfo(x.Path)).Append(new FileInfo(last)).ToArray();
+        if (files.Any(file => !file.Exists || file.Length == 0))
+            throw new InvalidDataException("ZIP volumes are missing or empty.");
+        return files;
+    }
+
+    private static void CheckRepairDestination(string destination)
+    {
+        var numbered = NumberedZip.Match(destination);
+        var disk = ZipDisk.Match(destination);
+        bool split = numbered.Success ? NumberedFiles(numbered.Groups[1].Value).Count != 0 || Path.Exists(numbered.Groups[1].Value) :
+            disk.Success ? RepairDisks(disk.Groups[1].Value).Any() || Path.Exists(disk.Groups[1].Value + ".zip") :
+            destination.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+            (RepairDisks(destination[..^4]).Any() || NumberedFiles(destination).Count != 0);
+        if (split) throw new IOException("Destination belongs to an existing split archive.");
     }
 
     private static Stream ZipLzma(RepairInput input, long size)

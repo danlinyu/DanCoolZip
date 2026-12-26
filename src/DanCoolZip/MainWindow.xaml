@@ -38,6 +38,7 @@
                                     <MenuItem Header="Split a file…" Click="SplitFileClick"/>
                                     <MenuItem Header="Join parts…" Click="JoinFileClick"/>
                                 </MenuItem>
+                                <MenuItem Header="Test repair…" Click="TestRepairClick"/>
                                 <MenuItem Header="Repair archive…" Click="RepairClick"/>
                                 <MenuItem Header="Saved passwords…" Click="PasswordsClick"/>
                                 <MenuItem Header="Recover saved passwords…" Click="RecoverClick"/>

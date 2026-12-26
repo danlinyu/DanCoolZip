@@ -64,7 +64,6 @@ public static partial class ArchiveEngine
             switch (Path.GetExtension(source).ToLowerInvariant())
             {
                 case ".zpaq": ReadZpaq(source, zip, token); break;
-                case ".pea": ReadPea(input, zip, token); break;
                 case ".deb": ReadDebian(input, zip, token); break;
                 case ".egg": ReadEgg(reader, zip, token); break;
                 case ".bh": ReadBh(input, zip, token, codePage); break;

@@ -139,7 +139,7 @@ public partial class MainWindow
         if (child.browser == null) child.Close();
     }
 
-    void ShowBatch(IEnumerable<string> files, string action = "Test")
+    void ShowBatch(IEnumerable<string> files, BatchAction action = BatchAction.Test)
     {
         if (job == null) new BatchWindow(files, action, preferences.ScanOnOpen) { Owner = this }.ShowDialog();
     }

@@ -75,12 +75,12 @@ public static partial class ArchiveEngine
                 method != 0 && packed == 0)
                 throw new InvalidDataException("Invalid BH file attributes or size.");
 
-            if (zip == null)
+            if (methods != null)
             {
                 // Header inspection also works for unknown codecs and protected files.
                 input.ReadExactly(nameBytes[..nameLength]);
                 if (method == 0 && size == 0 && nameBytes[nameLength - 1] is (byte)'/' or (byte)'\\') directory = true;
-                if (!directory) methods![method] = methods.GetValueOrDefault(method) + 1;
+                if (!directory) methods[method] = methods.GetValueOrDefault(method) + 1;
                 input.Position += extraLength + (long)packed;
                 continue;
             }
@@ -107,6 +107,7 @@ public static partial class ArchiveEngine
             }
             previous = -1;
             if (!directory) files.Add(name);
+            if (!directory && header[6..11] is [0x25, 3, 0x32, 2 or 4, 8]) previous = start;
 
             if (recover)
             {
@@ -120,15 +121,21 @@ public static partial class ArchiveEngine
                 }
                 catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or SharpCompress.Common.SharpCompressException)
                 {
+                    previous = -1;
                     skipped++;
                     input.Position = data + packed;
                     continue;
                 }
-                input.Position = data;
                 if (!directory) recovered++;
+                if (zip == null)
+                {
+                    input.Position = data + packed;
+                    continue;
+                }
+                input.Position = data;
             }
 
-            var entry = zip.CreateEntry(name + (directory ? "/" : ""), recover ? CompressionLevel.Optimal : CompressionLevel.NoCompression);
+            var entry = zip!.CreateEntry(name + (directory ? "/" : ""), recover ? CompressionLevel.Optimal : CompressionLevel.NoCompression);
             if (DosTimestamp(BinaryPrimitives.ReadUInt16LittleEndian(header[13..]), BinaryPrimitives.ReadUInt16LittleEndian(header[11..])) is { } modified)
                 entry.LastWriteTime = modified;
             if (plainFilZip) entry.Comment = MissingBhCrc;
@@ -141,7 +148,6 @@ public static partial class ArchiveEngine
                 continue;
             }
             DecodeBh(payload, target, method, size, packed, plainFilZip ? null : crc, token);
-            if (!directory && header[6..11] is [0x25, 3, 0x32, 2 or 4, 8]) previous = start;
         }
         while (input.Position < input.Length);
         RejectFileParents(names, files);

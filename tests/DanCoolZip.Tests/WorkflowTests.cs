@@ -143,6 +143,50 @@ public sealed class WorkflowTests : IDisposable
         Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(path));
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(13)]
+    [InlineData(19)]
+    public void PeaChecksEveryVolumeAcrossHeaderAndTagBoundaries(int block)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
+        writer.Write(new byte[] { 0xEA, 1, 6, 2, 0, 0x33, 0x30, 1, 0x21, 0 });
+        writer.Write("\0\0POD\0"u8);
+        writer.Write(new byte[] { 0, 0, 2, 2 });
+        int start = (int)stream.Position;
+        writer.Write((ushort)5);
+        writer.Write("a.txt"u8);
+        writer.Write(0);
+        writer.Write(32);
+        writer.Write(3L);
+        writer.Write("abc"u8);
+        writer.Write(Crc32.HashToUInt32(stream.ToArray().AsSpan(start)));
+        writer.Write("\0\0EOA\0"u8);
+        writer.Write(Crc32.HashToUInt32(stream.ToArray()));
+        var chunks = stream.ToArray().Chunk(block).ToArray();
+        string Part(int i) => P($"notes.{i:D6}.pea");
+        for (int i = 0; i < chunks.Length; i++)
+            File.WriteAllBytes(Part(i + 1), [.. chunks[i], .. Crc32.Hash(chunks[i])]);
+        using (var archive = ArchiveEngine.Open(Part(chunks.Length)))
+        {
+            Assert.True(archive.IsSplit);
+            Assert.Equal(Part(1), archive.FilePath);
+            Assert.Equal("notes", ArchiveFormats.Stem(archive.FilePath));
+            Assert.Equal("abc"u8.ToArray(), ArchiveEngine.Preview(archive, 0));
+            Assert.Equal(stream.Length + 4L * chunks.Length, archive.Length);
+            File.WriteAllBytes(Part(chunks.Length + 1), [1]);
+            Assert.Throws<IOException>(() => ArchiveEngine.EnsureUnchanged(archive));
+            File.Delete(Part(chunks.Length + 1));
+        }
+        byte[] damaged = File.ReadAllBytes(Part(2));
+        damaged[^1] ^= 1;
+        File.WriteAllBytes(Part(2), damaged);
+        Assert.Contains("volume 2 checksum", Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(Part(1))).Message);
+        File.Delete(Part(2));
+        Assert.Throws<InvalidDataException>(() => ArchiveEngine.Open(Part(3)));
+    }
+
     [Fact]
     public void ZpaqStreamCombinesContinuationSegmentsAndRejectsTraversal()
     {

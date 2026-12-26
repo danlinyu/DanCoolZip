@@ -24,6 +24,8 @@
     <None Include="../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe" Condition="Exists('../DanCoolZip.Egg/bin/DanCoolZip.Egg.exe')" Link="x64/DanCoolZip.Egg.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../DanCoolZip.Egg/bin/notices.txt" Condition="Exists('../DanCoolZip.Egg/bin/notices.txt')" Link="licenses/EGG-ALZ-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="DanCoolZip.Tests" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" GeneratePathProperty="true" />
+    <None Include="$(PkgBouncyCastle_Cryptography)/LICENSE.md" Link="licenses/BouncyCastle.Cryptography.md" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
     <PackageReference Include="SharpSevenZip" Version="2.0.137" GeneratePathProperty="true" />
     <None Include="$(PkgSharpSevenZip)/build/x64/7z.dll" Link="x64/7z.dll" CopyToOutputDirectory="PreserveNewest" />

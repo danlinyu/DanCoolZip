@@ -43,7 +43,7 @@ To name archives automatically, choose **Tools → Settings → Custom archive f
 
 The extension selects ZIP, 7z, TAR, TGZ, TBZ2, TXZ, ISO, ZIPX, LZH or BH. The pattern accepts one filename. It cannot redirect output to another folder.
 
-On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. ZIP and ZIPX files have a **Repair** command. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first .001 part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
+On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. The **Repair** command appears for ZIP, ZIPX and first `.z01` volumes. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first .001 part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
 
 Registration applies only to your Windows account. To open a format by double-clicking, choose **Tools → Choose default apps** and select its extension in Windows Settings. To remove the commands, choose **Tools → Remove Explorer integration** before moving or deleting the app. The executable also accepts `--register` and `--unregister`.
 
@@ -67,7 +67,7 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 
 ## Work with archives
 
-- **Batch operations** tests, scans or extracts multiple archives. Drag files into the list. Hover over a filename or result for the full path.
+- Press **Ctrl+B** to test, scan, extract or convert several archives. For conversion, choose **Convert to ZIP** or **Convert to 7z** and a destination folder. DanCoolZip numbers duplicate names and keeps existing files. It skips conversion if it would remove encryption. Hover over a result to see its full path.
 - **Tools → Extract here (smart)** extracts a single top-level file directly. Existing files stay intact. To use smart mode by default, choose **Tools → Settings**.
 - **Tools → Move archive to Recycle Bin** lets you recycle a local archive now or after extracting **all** files. The second command ignores any selection. DanCoolZip asks before moving the original. Choose **No** to keep it. Split sets, read-only views and changed files are excluded.
 - **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Choose **Ask for each conflict** to decide as you go or apply one answer to the remaining conflicts. Overwrite stops on file and folder type conflicts.
@@ -80,6 +80,8 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - Double-click a nested archive to open a read-only copy. Drag files to Explorer or copy and paste them before closing the window. These operations and compressed TAR browsing can use temporary disk space.
 
 ## Browse, scan and repair
+
+- For a split PEA archive, keep the six-digit volumes together. Open any part, such as `photos.000002.pea`. DanCoolZip starts at the first part and verifies the checksums that PeaZip recorded.
 
 - Open **BlakHole (.bh)** archives directly. Stored, Deflate and BZip2 entries passed tests on original PowerArchiver archives. Enter a known password for protected entries. Use **Tools → Inspect BH methods** to count each compression method across selected archives without unpacking them. This reads headers only. Use **Test** to check contents. Methods 1 and 3 remain experimental. [See the interoperability results](COMPATIBILITY.md#blakhole-interoperability).
 - Keep all parts of a RAR archive together. Open the first volume or a later `.part02.rar` or `.r00` file. DanCoolZip checks that the selected part belongs to the set.
@@ -94,8 +96,9 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - **Preview** displays text and images without launching the files. **Gallery** shows JPEG, BMP, GIF, PNG, TIFF, PSD and WebP thumbnails. Click a thumbnail to enlarge it. Use the arrow keys to move between images. Previews are limited to 16 MiB per file, 50 megapixels and 65,536 characters of text.
 - **Test** checks whether the archive can be read without errors.
 - **Scan** sends nonempty file contents in memory to the Windows Antimalware Scan Interface (AMSI). You need a compatible antivirus provider. Large files use 8 MiB chunks. Scan results depend on the provider. A detection stops the scan and disables extraction, previews and editing in the current view.
-- In **Tools → Settings**, select **Scan before opening archives or extracting in batches** to scan automatically. This setting starts off. Opening large archives can take longer. If Windows cannot complete the scan, DanCoolZip stops the operation.
-- **Tools → Repair archive** accepts ZIP, ZIPX and BH files even if they fail to open. Choose a new ZIP name. DanCoolZip checks sizes and CRC-32 checksums, then tests the recovered ZIP. The original stays unchanged. ZIP recovery supports Store, Shrink, Reduce, Implode, Deflate, Deflate64, BZip2, LZMA, Zstandard and XZ. Shrink, Reduce and Implode need sizes in the local header. Shrink accepts up to 64 MiB each for compressed and uncompressed data. BH recovery stops if a damaged header prevents locating the next record. Protected entries and entries without checksums are skipped. The skipped count covers recognized records only.
+- In **Tools → Settings**, select **Scan before opening, batch extraction or batch conversion** to scan automatically. This setting starts off. Opening large archives can take longer. If Windows cannot complete the scan, DanCoolZip stops the operation.
+- **Tools → Test repair** counts recoverable files and skipped entries without writing files. Choose **No** to stop after the check.
+- **Tools → Repair archive** accepts ZIP, ZIPX, split ZIP and BH files even if they fail to open. For a split ZIP, keep all parts together. Select the first `.z01` or `.zip.001` file, or use the final `.zip` of a traditional set. Choose a new ZIP name. DanCoolZip checks sizes and CRC-32 checksums, then tests the recovered ZIP. The original stays unchanged. ZIP recovery supports Store, Shrink, Reduce, Implode, Deflate, Deflate64, BZip2, LZMA, Zstandard and XZ. Shrink, Reduce and Implode need sizes in the local header. Shrink accepts up to 64 MiB each for compressed and uncompressed data. BH recovery stops if a damaged header prevents locating the next record. Protected entries and entries without checksums are skipped. The skipped count covers recognized records only.
 
 ## Saved passwords and history
 
@@ -156,12 +159,13 @@ $app = ".\DanCoolZip.exe"
 & $app --cli split-file video.mp4 video.part 26214400 | Out-Host
 & $app --cli join-file video.part.001 joined.mp4 | Out-Host
 & $app --cli merge keep-both notes.zip . | Out-Host
+& $app --cli repair-test damaged.zip | Out-Host
 & $app --cli repair damaged.zip recovered.zip | Out-Host
 ```
 
 Use `merge keep-both`, `merge skip` or `merge overwrite`. The last option replaces matching files without a prompt. Use a new name for every other output.
 
-Exit code 0 means success, 1 means failure, 2 means invalid usage and 3 means a blocked scan or skipped recovery records. Use the desktop dialogs for passwords. The commands `--batch-test`, `--batch-scan` and `--batch-extract` open a batch window with the supplied paths.
+Exit code 0 means success, 1 means failure, 2 means invalid usage and 3 means a blocked scan or skipped recovery records. Use the desktop dialogs for passwords. Use `--batch-test`, `--batch-scan`, `--batch-extract`, `--batch-zip` or `--batch-7z` with archive paths to open the batch window. Review the selection and click **Start**.
 
 ## Verify changes
 

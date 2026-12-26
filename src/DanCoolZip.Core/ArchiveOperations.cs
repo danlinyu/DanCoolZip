@@ -89,7 +89,7 @@ public static partial class ArchiveEngine
         FileStream? container = null;
         MemoryStream? unlocked = null;
         ProtectedImage? image = null;
-        try { container = PrepareContainer(file, codec, token, codePage); }
+        try { container = PrepareContainer(file, guard, codec, token, codePage); }
         catch (PasswordRequiredException) when (!string.IsNullOrEmpty(password) && file.Extension.ToLowerInvariant() is ".egg" or ".alz" or ".bh" or ".ace" or ".zpaq")
         {
             unlocked = UnlockLegacy(file.FullName, password, token, codePage);
@@ -186,7 +186,7 @@ public static partial class ArchiveEngine
 
     internal static void EnsureUnchanged(ArchiveIndex archive)
     {
-        var current = archive.Numbered ? DiscoverParts(archive.FilePath) :
+        var current = archive.Numbered || archive.Format == "PEA" ? DiscoverParts(archive.FilePath) :
             archive.Parts.Select(p => new FileInfo(p.FullName)).ToArray();
         if (current.Length != archive.Parts.Length || current.Where((part, i) => part.FullName != archive.Parts[i].FullName || part.Length != archive.Parts[i].Length || part.LastWriteTimeUtc != archive.Parts[i].LastWriteTimeUtc).Any())
             throw new IOException("The archive changed. Open it again before continuing.");

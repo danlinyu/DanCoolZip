@@ -70,6 +70,7 @@ static partial class Program
     static async Task Exercise()
     {
         CustomNameChecks();
+        await BatchConversionChecks();
         var temp = Directory.CreateTempSubdirectory("dcz-smoke-");
         var main = new MainWindow(false);
         try

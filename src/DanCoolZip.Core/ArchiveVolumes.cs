@@ -50,6 +50,20 @@ public static partial class ArchiveEngine
                 return set.ToArray();
             }
         }
+        if (path.EndsWith(".pea", StringComparison.OrdinalIgnoreCase))
+        {
+            var matchPea = Regex.Match(Path.GetFileName(path), @"^(.+)\.[0-9]{6}\.pea$", RegexOptions.IgnoreCase);
+            if (!matchPea.Success) return [new(path)];
+            var prefixPea = matchPea.Groups[1].Value + ".";
+            var set = new DirectoryInfo(Path.GetDirectoryName(path)!).EnumerateFiles("*.pea")
+                .Where(f => f.Name.StartsWith(prefixPea, StringComparison.OrdinalIgnoreCase) &&
+                    f.Name.Length == prefixPea.Length + 10 && f.Name.Substring(prefixPea.Length, 6).All(char.IsAsciiDigit))
+                .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (set.Length == 0 || set.Where((f, i) => f.Length == 0 ||
+                !f.Name.Equals($"{prefixPea}{i + 1:D6}.pea", StringComparison.OrdinalIgnoreCase)).Any())
+                throw new InvalidDataException("PEA volumes are missing, empty or incorrectly numbered.");
+            return set;
+        }
         var daa = Regex.Match(path, @"^(.*\.part)([0-9]{2})(\.daa|\.gbi)$", RegexOptions.IgnoreCase);
         if (daa.Success && File.Exists(daa.Groups[1].Value + "01" + daa.Groups[3].Value))
         {
