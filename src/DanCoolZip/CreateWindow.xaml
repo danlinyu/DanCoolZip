@@ -36,12 +36,22 @@
                 </Grid>
             </Border>
             <Grid Grid.Row="2" Margin="0,16,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="145"/><ColumnDefinition Width="145"/></Grid.ColumnDefinitions>
                 <StackPanel Margin="0,0,14,0">
                     <TextBlock Text="Archive name" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <TextBox x:Name="FileName" Height="34" Text="Archive" AutomationProperties.Name="Archive name"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1">
+                <StackPanel Grid.Column="1" Margin="0,0,14,0">
+                    <TextBlock Text="Preset" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
+                    <ComboBox x:Name="Preset" Height="34" VerticalContentAlignment="Center" SelectionChanged="PresetChanged" AutomationProperties.Name="Compression preset">
+                        <ComboBoxItem Content="Custom" ToolTip="Choose the format and compression level."/>
+                        <ComboBoxItem Content="Fast" ToolTip="Create an ordinary ZIP using parallel DEFLATE."/>
+                        <ComboBoxItem Content="Balanced" ToolTip="Use Zstandard level 3 for a compressed TAR archive."/>
+                        <ComboBoxItem Content="Maximum" ToolTip="Use solid 7z with LZMA2 for smaller archives."/>
+                        <ComboBoxItem Content="Smart" ToolTip="Sample the input to choose Fast or Balanced."/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
                     <TextBlock Text="Format" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <ComboBox x:Name="Format" Height="34" VerticalContentAlignment="Center" SelectionChanged="FormatChanged" AutomationProperties.Name="Archive format">
                         <ComboBoxItem Content="ZIP"/><ComboBoxItem Content="7z"/><ComboBoxItem Content="TAR"/>
@@ -49,7 +59,7 @@
                         <ComboBoxItem Content="BZ2"/><ComboBoxItem Content="TBZ2"/><ComboBoxItem Content="TXZ"/>
                         <ComboBoxItem Content="ISO (Joliet)"/><ComboBoxItem Content="ZIPX (XZ)"/>
                         <ComboBoxItem Content="LZH"/><ComboBoxItem Content="EXE (SFX)"/>
-                        <ComboBoxItem Content="BH (BlakHole)"/>
+                        <ComboBoxItem Content="BH (BlakHole)"/><ComboBoxItem Content="TAR.ZST"/>
                     </ComboBox>
                 </StackPanel>
             </Grid>
@@ -86,7 +96,7 @@
                 <StackPanel>
                     <TextBlock Text="Compression" Style="{StaticResource Heading}" Margin="0,0,0,7"/>
                     <ComboBox x:Name="Compression" VerticalContentAlignment="Center" Height="34" SelectedIndex="2" AutomationProperties.Name="Compression">
-                        <ComboBoxItem Content="Store only"/><ComboBoxItem Content="Fast" ToolTip="For ZIP with Auto threads and no password, skip compression when a sample of a large file does not shrink."/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Maximum"/>
+                        <ComboBoxItem x:Name="Store" Content="Store only"/><ComboBoxItem Content="Fast" ToolTip="Unencrypted ZIP uses parallel DEFLATE and stores files that do not shrink."/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Maximum"/>
                     </ComboBox>
                     <CheckBox x:Name="Traditional" Content="WinZip parts (.z01)" Visibility="Collapsed" Margin="0,8,0,0"
                               ToolTip="With a split size, write .z01, .z02 and a final .zip instead of .zip.001."/>
@@ -108,7 +118,7 @@
         </Grid>
         <Border Grid.Row="1" Background="{StaticResource Cloud}" Padding="24,14" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" IsDefault="True" Content="Create" Width="100" Margin="9,0,0,0" Click="CreateClick"/>
+                <Button x:Name="CreateButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" IsDefault="True" Content="Create" Width="100" Margin="9,0,0,0" Click="CreateClick"/>
                 <Button DockPanel.Dock="Right" IsCancel="True" Width="88" Content="Cancel"/>
                 <TextBlock x:Name="Error" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="13" Foreground="#B42A2C"/>
             </DockPanel>

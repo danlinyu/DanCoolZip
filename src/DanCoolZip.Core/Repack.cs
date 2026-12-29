@@ -14,6 +14,7 @@ public static partial class ArchiveEngine
             "TAR.GZ" => ArchiveKind.Tgz,
             "TAR.BZ2" => ArchiveKind.Tbz2,
             "TAR.XZ" => ArchiveKind.Txz,
+            "TAR.ZSTD" => ArchiveKind.TarZstd,
             "BH" when ext == ".bh" && !archive.MissingBhChecksums => ArchiveKind.Bh,
             "LZH" when ext is ".lzh" or ".lha" => ArchiveKind.Lzh,
             _ => null

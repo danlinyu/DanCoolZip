@@ -1,6 +1,6 @@
 namespace DanCoolZip.Core;
 
-public enum ArchiveKind { Zip, SevenZip, Tar, GZip, Xz, Tgz, BZip2, Tbz2, Txz, Iso, ZipX, Lzh, Sfx, Bh }
+public enum ArchiveKind { Zip, SevenZip, Tar, GZip, Xz, Tgz, BZip2, Tbz2, Txz, Iso, ZipX, Lzh, Sfx, Bh, TarZstd }
 public enum PackingLevel { Store, Fast, Normal, Maximum }
 
 public sealed record ArchiveItem(int Id, string Path, bool IsFolder, long Size, DateTime Modified, bool Encrypted)

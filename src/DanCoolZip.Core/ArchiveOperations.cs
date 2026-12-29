@@ -308,7 +308,8 @@ public static partial class ArchiveEngine
             foreach (var item in selected.Where(x => x.IsFolder && x.Modified.Year > 1601))
                 directoryTimes.Add((Target(item), item.Modified));
 
-            if (archive.Format == "ZIP" && archive.Container == null && !archive.IsSplit &&
+            bool solidExtracted = TryExtractSolidSevenZip(archive, selected, Target, zone, progress, token);
+            if (!solidExtracted && archive.Format == "ZIP" && archive.Container == null && !archive.IsSplit &&
                 !archive.Items.Any(x => x.Encrypted) && selected.Count(x => !x.IsFolder) > 1)
             {
                 int workers = Math.Min(Math.Min(Environment.ProcessorCount, 4), selected.Count);
@@ -345,7 +346,7 @@ public static partial class ArchiveEngine
                     throw;
                 }
             }
-            else
+            else if (!solidExtracted)
             {
                 using var reader = Reader(archive, password);
                 if (reader != null) CheckHeader(reader);

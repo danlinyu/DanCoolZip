@@ -17,11 +17,15 @@ public partial class CreateWindow : Window
     public int? ThreadLimit { get; private set; }
     public long VolumeBytes { get; private set; }
     public string? Password => Protect.IsChecked == true ? First.Password : null;
+    CompressionPreset SelectedPreset => (CompressionPreset)Preset.SelectedIndex;
+    CancellationTokenSource? sampling;
 
     public CreateWindow(IEnumerable<string> initial)
     {
         InitializeComponent();
         Format.SelectedIndex = 0;
+        Preset.SelectedIndex = (int)CompressionPreset.Custom;
+        Closed += (_, _) => sampling?.Cancel();
         Sources.ItemsSource = Inputs;
         Folder.Text = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         Add(initial);
@@ -44,6 +48,7 @@ public partial class CreateWindow : Window
         Summary.Text = Inputs.Count == 0 ? "Contents" : $"Contents ({Inputs.Count})";
         EmptySources.Visibility = Inputs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Error.Text = "";
+        if (SelectedPreset == CompressionPreset.Smart) RefreshPreset();
     }
 
     void OnDrop(object sender, DragEventArgs e)
@@ -81,18 +86,92 @@ public partial class CreateWindow : Window
         Add([]);
     }
 
-    void FormatChanged(object sender, SelectionChangedEventArgs e)
+    void PresetChanged(object sender, SelectionChangedEventArgs e) => RefreshPreset();
+
+    bool HasSplit => Split.IsEnabled && !string.Equals(Split.Text.Trim(), "None", StringComparison.OrdinalIgnoreCase);
+    bool NeedsZip => Protect.IsChecked == true || HasSplit || Traditional.IsChecked == true;
+
+    async void RefreshPreset()
+    {
+        sampling?.Cancel();
+        sampling = null;
+        Error.Text = "";
+        CreateButton.IsEnabled = true;
+        var preset = SelectedPreset;
+        Format.IsEnabled = Solid.IsEnabled = preset == CompressionPreset.Custom;
+        if (preset == CompressionPreset.Custom)
+        {
+            UpdateOptions();
+            return;
+        }
+        if ((preset == CompressionPreset.Balanced && NeedsZip) ||
+            (preset == CompressionPreset.Maximum && Traditional.IsChecked == true))
+        {
+            Preset.SelectedIndex = (int)CompressionPreset.Custom;
+            Error.Text = preset == CompressionPreset.Maximum ? "Clear WinZip parts to use 7z." : "Turn off protection and splitting to use TAR.ZST.";
+            return;
+        }
+        CompressionPlan plan;
+        if (preset == CompressionPreset.Smart)
+        {
+            using var pending = new CancellationTokenSource();
+            sampling = pending;
+            var paths = Inputs.ToArray();
+            var requireZip = NeedsZip;
+            CreateButton.IsEnabled = Compression.IsEnabled = false;
+            SplitNote.Text = "Checking which format fits these files…";
+            try
+            {
+                plan = await Task.Run(() => CompressionPlan.Choose(preset, paths, requireZip, pending.Token));
+                if (pending.IsCancellationRequested) return;
+                if (NeedsZip) plan = CompressionPlan.Choose(CompressionPreset.Fast, paths);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                if (pending.IsCancellationRequested) return;
+                Preset.SelectedIndex = (int)CompressionPreset.Custom;
+                Error.Text = ex.Message;
+                return;
+            }
+            finally
+            {
+                if (sampling == pending)
+                {
+                    sampling = null;
+                    CreateButton.IsEnabled = true;
+                }
+            }
+        }
+        else plan = CompressionPlan.Choose(preset, Inputs);
+        Format.SelectedIndex = (int)plan.Kind;
+        Compression.SelectedIndex = (int)plan.Level;
+        if (plan.Solid.HasValue) Solid.IsChecked = plan.Solid;
+        UpdateOptions();
+    }
+
+    void FormatChanged(object sender, SelectionChangedEventArgs e) => UpdateOptions();
+
+    void UpdateOptions()
     {
         Traditional.Visibility = Kind == ArchiveKind.Zip ? Visibility.Visible : Visibility.Collapsed;
+        if (Kind != ArchiveKind.Zip) Traditional.IsChecked = false;
         Solid.Visibility = Kind is ArchiveKind.SevenZip or ArchiveKind.Sfx ? Visibility.Visible : Visibility.Collapsed;
         Protect.IsEnabled = ArchiveFormats.SupportsPassword(Kind);
         Split.IsEnabled = ArchiveFormats.SupportsSplit(Kind);
-        Compression.IsEnabled = Kind is not (ArchiveKind.Tar or ArchiveKind.Iso);
-        Threads.IsEnabled = Compression.IsEnabled && Kind is not (ArchiveKind.Lzh or ArchiveKind.Bh);
+        Store.IsEnabled = Kind != ArchiveKind.TarZstd;
+        if (!Store.IsEnabled && Level == PackingLevel.Store) Compression.SelectedIndex = (int)PackingLevel.Normal;
+        Compression.IsEnabled = SelectedPreset == CompressionPreset.Custom && Kind is not (ArchiveKind.Tar or ArchiveKind.Iso);
+        Threads.IsEnabled = Kind is not (ArchiveKind.Tar or ArchiveKind.Iso or ArchiveKind.Lzh or ArchiveKind.Bh);
         if (!Split.IsEnabled) Split.SelectedIndex = 0;
         if (!Threads.IsEnabled) Threads.SelectedIndex = 0;
         SplitNote.Text = Kind switch
         {
+            ArchiveKind.Zip when SelectedPreset == CompressionPreset.Smart => "Smart chose Fast ZIP. Files that do not shrink can be stored as-is.",
+            ArchiveKind.Zip when SelectedPreset == CompressionPreset.Fast => "Parallel DEFLATE for ordinary ZIP. Protected ZIP uses the AES writer.",
+            ArchiveKind.SevenZip when SelectedPreset == CompressionPreset.Maximum => "Solid 7z with LZMA2. Allow more time and memory for compression.",
+            ArchiveKind.TarZstd when SelectedPreset == CompressionPreset.Smart => "Smart chose TAR.ZST for compressible data. Uses Zstandard level 3.",
+            ArchiveKind.TarZstd => "TAR with Zstandard compression. Normal uses level 3.",
             ArchiveKind.Zip => "Keep parts together. Open .001 for numbered parts or .zip for WinZip parts.",
             ArchiveKind.SevenZip => "Keep split files together. Open the first part (.001) to read them.",
             ArchiveKind.Sfx => "Windows self-extracting archive. The recipient can choose a folder.",
@@ -110,10 +189,12 @@ public partial class CreateWindow : Window
                 FileName.Text = ArchiveFormats.OneFile(Kind) ? Path.GetFileName(Inputs[0]) : Path.GetFileNameWithoutExtension(Inputs[0]);
         }
         if (!Protect.IsEnabled) Protect.IsChecked = false;
-        ProtectionChanged(sender, e);
+        UpdateProtection();
     }
 
-    void ProtectionChanged(object sender, RoutedEventArgs e)
+    void ProtectionChanged(object sender, RoutedEventArgs e) => UpdateProtection();
+
+    void UpdateProtection()
     {
         bool enabled = Protect.IsChecked == true;
         Credentials.Visibility = Remember.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
@@ -170,6 +251,7 @@ public partial class CreateWindow : Window
 
     void CreateClick(object sender, RoutedEventArgs e)
     {
+        if (sampling != null) return;
         string name = FileName.Text.Trim();
         string extension = ArchiveFormats.Suffixes[(int)Kind];
         if (Inputs.Count == 0) Error.Text = "Add at least one file or folder.";

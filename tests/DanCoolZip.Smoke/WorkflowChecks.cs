@@ -37,6 +37,28 @@ static partial class Program
         var create = new CreateWindow([sample]);
         Show(create);
         Check(create.Format.Items.Count == ArchiveFormats.Suffixes.Length, "All writers in the format picker");
+        Check(create.Preset.SelectedIndex == (int)CompressionPreset.Custom && create.Format.IsEnabled, "Custom preserves manual settings");
+        create.Preset.SelectedIndex = (int)CompressionPreset.Fast;
+        Check(create.Kind == ArchiveKind.Zip && create.Level == PackingLevel.Fast && !create.Format.IsEnabled &&
+            create.Threads.IsEnabled && !create.Compression.IsEnabled, "Fast chooses ZIP and allows a thread limit");
+        create.Protect.IsChecked = true;
+        create.Preset.SelectedIndex = (int)CompressionPreset.Balanced;
+        Check(create.Protect.IsChecked == true && create.Kind == ArchiveKind.Zip && create.Error.Text.Length > 0,
+            "Changing presets cannot remove encryption");
+        create.Protect.IsChecked = false;
+        create.Preset.SelectedIndex = (int)CompressionPreset.Balanced;
+        Check(create.Kind == ArchiveKind.TarZstd && create.Level == PackingLevel.Normal && !create.Protect.IsEnabled &&
+            !create.Split.IsEnabled && create.Threads.IsEnabled, "Balanced chooses Zstandard level 3");
+        await Capture(create, "create-balanced");
+        create.Preset.SelectedIndex = (int)CompressionPreset.Maximum;
+        Check(create.Kind == ArchiveKind.SevenZip && create.Level == PackingLevel.Maximum && create.SolidMode == true &&
+            create.Protect.IsEnabled && create.Split.IsEnabled, "Maximum chooses solid 7z");
+        create.Preset.SelectedIndex = (int)CompressionPreset.Smart;
+        await WaitFor(() => create.CreateButton.IsEnabled);
+        Check(create.Kind == ArchiveKind.Zip && create.Level == PackingLevel.Fast, "Smart chooses ZIP for a short note");
+        await Capture(create, "create-smart");
+        create.Preset.SelectedIndex = (int)CompressionPreset.Custom;
+        Check(create.Format.IsEnabled && create.Compression.IsEnabled, "Custom restores editable options");
         foreach (var format in Enum.GetValues<ArchiveKind>())
         {
             create.Format.SelectedIndex = (int)format;

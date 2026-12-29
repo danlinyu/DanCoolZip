@@ -42,7 +42,7 @@ public static partial class ArchiveEngine
             throw new IOException("Destination already exists.");
         if (inputs.Count == 0)
             throw new ArgumentException("Select at least one input.");
-        if (kind is ArchiveKind.Tar or ArchiveKind.Iso or ArchiveKind.Bh && !string.IsNullOrEmpty(password))
+        if (kind is ArchiveKind.Tar or ArchiveKind.Iso or ArchiveKind.Bh or ArchiveKind.TarZstd && !string.IsNullOrEmpty(password))
             throw new ArgumentException("This format does not support passwords.");
         var destinationParent = Path.GetDirectoryName(destination)!;
         if (!Directory.Exists(destinationParent))
@@ -81,9 +81,11 @@ public static partial class ArchiveEngine
                 progress?.Report(new("Archive created", 100));
                 return;
             }
-            if (kind == ArchiveKind.Zip && level == PackingLevel.Fast && string.IsNullOrEmpty(password) && threads == null)
+            if (kind == ArchiveKind.TarZstd ||
+                (kind == ArchiveKind.Zip && level == PackingLevel.Fast && string.IsNullOrEmpty(password)))
             {
-                FastZip(temp, entries, progress, token);
+                if (kind == ArchiveKind.TarZstd) WriteTarZstd(temp, entries, level, progress, token, threads);
+                else FastZip(temp, entries, progress, token, threads);
                 token.ThrowIfCancellationRequested();
                 File.Move(temp, destination, false);
                 return;
@@ -153,6 +155,8 @@ public static partial class ArchiveEngine
                 ZipEncryptionMethod = ZipEncryptionMethod.Aes256,
                 EncryptHeaders = kind == ArchiveKind.SevenZip && !string.IsNullOrEmpty(password)
             };
+            if (kind == ArchiveKind.SevenZip && level == PackingLevel.Maximum)
+                compressor.CompressionMethod = CompressionMethod.Lzma2;
             if (kind == ArchiveKind.SevenZip && solid.HasValue) compressor.CustomParameters.Add("s", solid.Value ? "on" : "off");
             if (kind == ArchiveKind.Zip) compressor.CustomParameters.Add("cu", "on");
             if (kind != ArchiveKind.Tar && threads.HasValue)

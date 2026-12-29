@@ -11,6 +11,7 @@ public sealed class RepackTests : IDisposable
 
     [Theory]
     [InlineData(ArchiveKind.Tar, "tar")]
+    [InlineData(ArchiveKind.TarZstd, "tar.zst")]
     [InlineData(ArchiveKind.SevenZip, "7z")]
     [InlineData(ArchiveKind.Bh, "bh")]
     [InlineData(ArchiveKind.Lzh, "lzh")]

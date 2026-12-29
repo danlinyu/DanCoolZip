@@ -30,10 +30,10 @@ internal static class CustomFilename
         ArchiveEngine.ValidateFileName(file);
         if (string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(file)))
             throw new InvalidDataException("Enter a filename before the extension.");
-        var extension = Path.GetExtension(file);
+        var extension = file.EndsWith(".tar.zst", StringComparison.OrdinalIgnoreCase) ? ".tar.zst" : Path.GetExtension(file);
         var kind = (ArchiveKind)Array.FindIndex(ArchiveFormats.Suffixes, suffix => suffix.Equals(extension, StringComparison.OrdinalIgnoreCase));
         if ((int)kind < 0 || kind == ArchiveKind.Sfx || ArchiveFormats.OneFile(kind))
-            throw new InvalidDataException("End the pattern with .zip, .7z, .tar, .tgz, .tbz2, .txz, .iso, .zipx, .lzh or .bh.");
+            throw new InvalidDataException("End the pattern with .zip, .7z, .tar, .tar.zst, .tgz, .tbz2, .txz, .iso, .zipx, .lzh or .bh.");
         return (file, kind);
     }
 }

@@ -56,7 +56,7 @@ The personal build registers an [unsigned development package](https://learn.mic
 
 To name archives automatically, choose **Tools → Settings → Custom archive filename**. Right-click the selection and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the item or parent folder name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time.
 
-The extension selects ZIP, 7z, TAR, TGZ, TBZ2, TXZ, ISO, ZIPX, LZH or BH. The pattern accepts one filename. It cannot redirect output to another folder.
+The extension selects ZIP, 7z, TAR, TGZ, TBZ2, TXZ, TAR.ZST, ISO, ZIPX, LZH or BH. The pattern accepts one filename. It cannot redirect output to another folder.
 
 On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. **Repair ZIP archive** appears for ZIP, ZIPX and first `.z01` or `.zip.001` volumes. Keep all parts together. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first `.001` part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
 
@@ -64,11 +64,24 @@ Registration applies only to your Windows account. To open a format by double-cl
 
 ## Create and split archives
 
-Choose ZIP, 7z, ZIPX, self-extracting EXE, TAR, TGZ, TBZ2, TXZ, LZH, ISO, BH, GZ, XZ or BZ2. The last three take a single file. Select **Solid compression** for 7z or EXE to compress files together. Clear it for independent access.
+In **New archive**, choose a **Preset**. Check the format beside it before choosing **Create**. The dialog starts in **Custom** with your preferred format.
+
+| Preset | Output | When to use it |
+| --- | --- | --- |
+| Fast | ZIP | Share an ordinary ZIP. DanCoolZip compresses files and large blocks in parallel with DEFLATE. |
+| Balanced | TAR.ZST | Back up a folder with Zstandard level 3. Use a compatible reader. This format cannot encrypt or split the archive. |
+| Maximum | 7z | Compress files together with LZMA2. This can take more time and memory. |
+| Smart | ZIP or TAR.ZST | Let DanCoolZip sample your files and show the chosen format. Choose Fast for guaranteed ZIP compatibility. |
+
+Smart checks up to 128 paths and samples up to 32 KiB from each of 16 files. It chooses Balanced when those files total at least 1 MiB or number at least eight, and the sample shrinks by at least 10%. Otherwise it chooses Fast. Password protection or splitting already selected in the dialog keeps Smart on ZIP.
+
+In **Custom**, choose ZIP, 7z, ZIPX, self-extracting EXE, TAR, TGZ, TBZ2, TXZ, TAR.ZST, LZH, ISO, BH, GZ, XZ or BZ2. The last three take a single file. Select **Solid compression** for 7z or EXE to compress files together. Clear it for independent access.
 
 For **BH (BlakHole)**, choose **Normal** for compatibility with Bandizip. **Maximum** writes BZip2 when it saves space. Bandizip 8.3.0.1 reported CRC errors on method 12 files from PowerArchiver and DanCoolZip. Choose ZIP or 7z to protect a new archive with a password.
 
-Fast ZIP with automatic threads and no password samples the first 64 KiB of each file of at least 256 KiB. It stores the file if the sample does not shrink. This mode can read files that another program shares for reading. Close editors before archiving important work.
+Fast ZIP stores small files if compressing them would increase their size. For large files it samples the beginning, middle and end before deciding. Protected ZIP uses the AES writer. Large ZIP64 jobs use a streaming writer. Close editors before archiving important work.
+
+When extracting multiple files from a solid 7z archive, DanCoolZip can decode the data once. It checks each file's size and checksum. Encrypted, split or unsupported archives use the standard reader.
 
 ZIP and 7z support password protection, compression levels and a thread limit of 1 to 64. Auto leaves the choice to the compression engine. The codec, workload and hardware determine how many threads run. Encrypted 7z archives also hide file names.
 
@@ -87,7 +100,7 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - **Tools → Move archive to Recycle Bin** lets you recycle a local archive now or after extracting **all** files. The second command ignores any selection. DanCoolZip asks before moving the original. Choose **No** to keep it. Split sets, read-only views and changed files are excluded.
 - **Tools → Extract into existing folder** merges matching folders. Choose **Keep both** to number duplicate names, **Skip** to leave existing files alone, or **Overwrite** to replace matching files. Choose **Ask for each conflict** to decide as you go or apply one answer to the remaining conflicts. Overwrite stops on file and folder type conflicts.
 - **Tools → Convert archive** writes a new archive from all files. Conversion uses temporary disk space and can lose format-specific metadata. For an encrypted input, use **Change password or encrypt a copy** after unlocking it.
-- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2, TXZ, BH, LZH or LHA to rename it, replace it or edit text. Choose **Edit a working copy** for an external editor. DanCoolZip can open a saved `.txt` copy in Notepad with your permission. When the monitor detects a saved change, choose **Review change** and confirm replacement. DanCoolZip checks the file again before importing it. The working copy stays in your chosen folder.
+- Right-click a member of an editable ZIP, 7z, TAR, TGZ, TBZ2, TXZ, TAR.ZST, BH, LZH or LHA to rename it, replace it or edit text. Choose **Edit a working copy** for an external editor. DanCoolZip can open a saved `.txt` copy in Notepad with your permission. When the monitor detects a saved change, choose **Review change** and confirm replacement. DanCoolZip checks the file again before importing it. The working copy stays in your chosen folder.
 - Choose **Edit nested archive** for a ZIP, 7z, supported TAR, BH, LZH or LHA inside another editable archive. Close the inner window after editing. DanCoolZip tests the edited archive before saving it back.
 - Drag files to Explorer to copy them. To transfer up to 4,096 files totaling at most 16 MiB from memory, hold Ctrl while dragging. This requires a single archive without a Windows download marker. Ordinary drag uses temporary files and preserves download information.
 - Under **Tools → Settings**, enable ZIP backups to keep a dated `.bak` beside the original. Optionally send that backup to the Windows Recycle Bin after a successful edit on a fixed drive. The same window controls the default format, threads, color, history and preferences import or export. Preferences exclude passwords.
@@ -108,7 +121,7 @@ For ZIP and 7z, enter a whole number under **Split size (MiB)** or use a preset.
 - For a numbered ZPAQ backup, choose **Tools → File parts → Open ZPAQ volumes**. Select all volumes from the same backup, starting with 01 or 001. A missing final update can leave a readable but older backup. Verify the latest files after extraction.
 - For a ZPAQ journal, use **Tools → File parts → ZPAQ version history** to open an earlier version. Extract the files you need. F5 reloads that version. The backup stays unchanged. Protected ZPAQ journals require the original password.
 - For split ALZ and EGG sets, keep all the parts together and open the .alz or .vol1.egg file. Enter a known password in the desktop dialog for protected files. The unlocked view uses memory and has a 128 MiB limit including the temporary ZIP directory.
-- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2, TXZ, checksummed BH, LZH or LHA rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
+- **Browse** opens ZIP, 7z, TAR and RAR archives, among others. RAR is read-only. Search across folders and extract all or selected entries. Add or delete files in single, unencrypted ZIPs. DanCoolZip tests the edited copy before replacement. Editing a single unencrypted 7z, TAR, TGZ, TBZ2, TXZ, TAR.ZST, checksummed BH, LZH or LHA rebuilds the archive after confirmation. This can reset compression settings and metadata. DanCoolZip checks the file contents and keeps the prior archive as a dated backup.
 - **Preview** displays text and images without launching the files. **Gallery** shows JPEG, BMP, GIF, PNG, TIFF, PSD and WebP thumbnails. Click a thumbnail to enlarge it. Use the arrow keys to move between images. Previews are limited to 16 MiB per file, 50 megapixels and 65,536 characters of text.
 - **Test** checks whether the archive can be read without errors.
 - **Scan** sends nonempty file contents in memory to the Windows Antimalware Scan Interface (AMSI). You need a compatible antivirus provider. Large files use 8 MiB chunks. Scan results depend on the provider. A detection stops the scan and disables extraction, previews and editing in the current view.
@@ -153,10 +166,14 @@ Home keeps the last ten archive paths in `%LOCALAPPDATA%\DanCoolZip\recent.json`
 
 ## Run without a window
 
-Use `--cli` for scripts. In PowerShell, pipe output to `Out-Host` to wait for this Windows desktop executable. Supply an existing destination folder for extraction. For split archives, specify the part size in bytes.
+Use `--cli` for scripts. For `create --preset`, use a name without an extension. DanCoolZip prints the full path it created. In PowerShell, pipe output to `Out-Host` to wait for this Windows desktop executable. Supply an existing destination folder for extraction. For split archives, specify the part size in bytes.
 
 ```powershell
 $app = ".\DanCoolZip.exe"
+& $app --cli create --preset fast share "Field notes" | Out-Host
+& $app --cli create --preset balanced backup "Field notes" | Out-Host
+& $app --cli create --preset maximum longterm "Field notes" | Out-Host
+& $app --cli create --preset smart automatic "Field notes" | Out-Host
 & $app --cli create notes.zip "Field notes" | Out-Host
 & $app --cli list notes.zip | Out-Host
 & $app --cli test notes.zip | Out-Host

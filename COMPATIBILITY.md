@@ -4,7 +4,7 @@ DanCoolZip runs on Windows x64. The comparison uses the [Bandizip for Windows fo
 
 ## Create
 
-DanCoolZip writes 14 formats. A separate 7-Zip installation extracted matching bytes from 13 formats, including the EXE payload without launching it. Independent Python decoders verified all four BH compression levels.
+DanCoolZip writes 15 formats. A separate 7-Zip installation extracted matching bytes from 13 formats, including the EXE payload without launching it. Independent Python decoders verified all four BH compression levels.
 
 | Format | What the writer produces |
 | --- | --- |
@@ -13,6 +13,7 @@ DanCoolZip writes 14 formats. A separate 7-Zip installation extracted matching b
 | ZIPX | XZ method 95 for files. Choose ZIP or 7z for 4 GiB or more or 65,535 entries or more |
 | EXE | A Windows self-extractor with a 7z payload and no post-extraction command |
 | TAR | An uncompressed file tree |
+| TAR.ZST | A TAR stream compressed with Zstandard and a frame checksum. Fast uses level 1, Normal uses 3 and Maximum uses 19 |
 | TGZ, TBZ2, TXZ | A TAR compressed with gzip, bzip2 or XZ |
 | LZH | Level 0 headers, LH7 compression or stored files. ASCII paths up to 230 characters and files below 4 GiB |
 | ISO | ISO 9660 with Joliet names |
@@ -94,10 +95,11 @@ When a selection exceeds the [Windows command line limit](https://learn.microsof
 | Extract here | Smart mode avoids an extra folder for a single file or shared top folder. Merge offers Keep both, Skip, Overwrite and a prompt per conflict with an option to repeat the choice | Overwrite stops on a file and folder type conflict |
 | Recycle archive | Ask before moving a local archive to the Recycle Bin, either directly or after a successful full extraction | Excludes split archives, nested views, ASAR, ZPAQ, changed files and network drives |
 | Process several archives | Test, scan, extract or convert up to three archives concurrently. Batch conversion writes separate ZIP or 7z files and numbers duplicate names. A single unencrypted ZIP can extract independent entries with up to four readers | Batch conversion declines encrypted sources. Other formats, encrypted ZIPs and split sets use one reader per archive |
-| Modify an archive | Add, delete, rename, replace and create folders in a single unencrypted ZIP, 7z, TAR, TGZ, TBZ2, TXZ, checksummed BH, LZH or LHA. ZIP also supports comments and optional backups. Other edits use a verified rebuild and keep a dated backup | Rebuilding can change compression and metadata. Split sets and protected files require a new archive. Changed ZIPX entries can use Deflate |
+| Modify an archive | Add, delete, rename, replace and create folders in a single unencrypted ZIP, 7z, TAR, TGZ, TBZ2, TXZ, TAR.ZST, checksummed BH, LZH or LHA. ZIP also supports comments and optional backups. Other edits use a verified rebuild and keep a dated backup | Rebuilding can change compression and metadata. Split sets and protected files require a new archive. Changed ZIPX entries can use Deflate |
 | Edit a document | Edit UTF-8 text up to 4 MiB inside an editable archive. Edit a working copy or an inner ZIP, 7z, supported TAR, BH, LZH or LHA. Monitor saves and confirm changes before replacing an entry | The monitor runs while the dialog is open. Optional Notepad launch for .txt copies only |
 | Names and details | ZIP64 and numbered ZIPs support manual code pages and verified Unicode fields. BH, ACE and ordinary ALZ offer code pages | Classic split ZIPs support directories across volumes. The ALZ helper uses its own name decoder |
-| Compression | Choose levels, thread limits up to 64, solid 7z and Fast ZIP sampling. Fast ZIP allows shared reads and checks size and timestamp changes | No snapshot of exclusively locked files. No claim of matching another app's speed. Large archive limits need load tests |
+| Compression | Choose Fast, Balanced, Maximum, Smart or manual settings. Fast ZIP uses up to 32 workers. Fast ZIP allows shared reads and checks size and timestamp changes | No snapshot of exclusively locked files. Large archive limits need load tests |
+| Solid 7z extraction | One pass for multiple files in a single unencrypted LZMA or LZMA2 archive with file checksums | The standard reader handles split sets, encrypted data, missing checksums and other filter combinations |
 | Split and join | Create numbered ZIP or 7z sets and traditional .z01 sets. Split and join raw files with a separate SHA-256 check | A classic ZIP directory can span volumes. Individual headers must fit on one volume. Minimum part size is 64 KiB. Use numbered parts for ZIP64 |
 | Explorer | Classic submenu and optional native Windows 11 submenu, quick ZIP and 7z, automatic filenames, smart extraction, file splitting and joining, Open With and Send to. Everypane can enable DanCoolZip in **Right-click menu…** | The classic and preview handlers need a local fixed drive. Only the unsigned modern menu requires Developer Mode. Windows controls which menu appears and which app opens each format |
 | Explorer Preview pane | Press **Alt+P** to list names and sizes for ZIP, ZIPX, 7z, RAR, TAR, CAB, CBZ, CBR, CB7, JAR, APK, WAR, NUPKG, XPI, BH, LZH, LHA, ARJ, CPIO, AR, DEB, ISO, UDF and WIM | Shows up to 200 entries from a single stream. The reader limits input to 64 MiB and checks time and operation limits between reads and seeks. It never asks for passwords. Hidden names, split sets and damaged headers can prevent a listing. A listing does not verify file contents |

@@ -56,6 +56,28 @@ internal static class CommandLine
                 Console.WriteLine(ArchiveEngine.Extract(journal, null, parent, preserveTree: true));
                 return 0;
             }
+            if (args is ["create", "--preset", .. var options])
+            {
+                if (options is not [var name, var outputBase, .. var presetInputs] || presetInputs.Length == 0)
+                    throw new ArgumentException("Specify a preset, output base name and inputs.");
+                var preset = name.ToLowerInvariant() switch
+                {
+                    "fast" => CompressionPreset.Fast,
+                    "balanced" => CompressionPreset.Balanced,
+                    "maximum" => CompressionPreset.Maximum,
+                    "smart" => CompressionPreset.Smart,
+                    _ => throw new ArgumentException("Choose fast, balanced, maximum or smart.")
+                };
+                var plan = CompressionPlan.Choose(preset, presetInputs);
+                if (string.IsNullOrWhiteSpace(Path.GetFileName(outputBase)) || outputBase.EndsWith('.'))
+                    throw new ArgumentException("Specify a base name for the new archive.");
+                if (!Path.HasExtension(outputBase)) outputBase += plan.Suffix;
+                else if (OutputFormat(outputBase) != plan.Kind)
+                    throw new ArgumentException($"This preset needs {plan.Suffix}. Use a name without an extension to choose automatically.");
+                ArchiveEngine.Create(outputBase, presetInputs, plan.Kind, plan.Level, solid: plan.Solid);
+                Console.WriteLine(Path.GetFullPath(outputBase));
+                return 0;
+            }
             var level = PackingLevel.Normal;
             if (args is ["create", "--level", var option, .. var files])
             {
@@ -153,6 +175,7 @@ internal static class CommandLine
                 DanCoolZip --cli extract-zpaq EXISTING_FOLDER FIRST.zpaq SECOND.zpaq ...
                 DanCoolZip --cli extract|smart ARCHIVE EXISTING_FOLDER
                 DanCoolZip --cli create [--level store|fast|normal|maximum] OUTPUT INPUT...
+                DanCoolZip --cli create --preset fast|balanced|maximum|smart OUTPUT_BASE INPUT...
                 DanCoolZip --cli split|span OUTPUT BYTES INPUT...
                 DanCoolZip --cli split-file SOURCE OUTPUT_BASE BYTES
                 DanCoolZip --cli join-file FIRST.001 OUTPUT
@@ -174,6 +197,8 @@ internal static class CommandLine
         if (path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Tgz;
         if (path.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Tbz2;
         if (path.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.Txz;
+        if (path.EndsWith(".tar.zst", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".tzst", StringComparison.OrdinalIgnoreCase)) return ArchiveKind.TarZstd;
         string suffix = Path.GetExtension(path);
         int index = Array.FindIndex(ArchiveFormats.Suffixes, ext => ext.Equals(suffix, StringComparison.OrdinalIgnoreCase));
         return index < 0 ? throw new ArgumentException("Unknown output format. Choose a supported extension.") : (ArchiveKind)index;
