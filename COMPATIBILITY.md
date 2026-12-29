@@ -82,7 +82,9 @@ A damaged ZPAQ backup can also trigger a password prompt. If your password fails
 
 ## Daily workflows and paid features
 
-The classic Explorer menu and Everypane’s quick menu share a Windows shell extension. It handles files, folders and mixed selections. The modern Windows 11 menu uses the same commands. If the account forces the classic menu, the modern extension hides its entry.
+The classic Explorer menu and Everypane’s quick menu share a Windows shell extension. The Windows 11 menu offers the same commands. Quick ZIP, 7z and custom naming combine selected files and folders into one archive. ZIP repair accepts the first `.z01` or `.zip.001` volume.
+
+When a selection exceeds the [Windows command line limit](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw), the extension passes paths through the new process's environment. DanCoolZip clears those entries on receipt. This transfer accepts up to 100,000 paths in up to 1,024 groups. Windows and individual archive formats may impose lower limits.
 
 | Task | DanCoolZip behavior | Remaining differences |
 | --- | --- | --- |

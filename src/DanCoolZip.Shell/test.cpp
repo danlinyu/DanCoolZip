@@ -50,7 +50,7 @@ static bool classicTest(HRESULT(WINAPI *get)(REFCLSID, REFIID, void **), const w
     hr = context->QueryContextMenu(menu, 0, 100, 114, CMF_DEFAULTONLY);
     ok = SUCCEEDED(hr) && HRESULT_CODE(hr) == 0 && GetMenuItemCount(menu) == 0;
     hr = context->QueryContextMenu(menu, 0, 100, 114, 0);
-    ok = ok && SUCCEEDED(hr) && HRESULT_CODE(hr) == (single ? 11 : 6) && GetMenuItemCount(menu) == 1;
+    ok = ok && SUCCEEDED(hr) && GetMenuItemCount(menu) == 1;
     wchar_t title[128]{};
     GetMenuStringW(menu, 0, title, 128, MF_BYPOSITION);
     MENUITEMINFOW root{};
@@ -58,10 +58,12 @@ static bool classicTest(HRESULT(WINAPI *get)(REFCLSID, REFIID, void **), const w
     root.fMask = MIIM_BITMAP;
     ok = ok && GetMenuItemInfoW(menu, 0, TRUE, &root) && root.hbmpItem && wcscmp(title, L"DanCoolZip") == 0;
     HMENU sub = GetSubMenu(menu, 0);
-    const wchar_t *batchTitles[] = {L"Extract archives",       L"Test archives",
+    const wchar_t *batchTitles[] = {L"Create ZIP here",        L"Create 7z here",
+                                    L"Compress with custom name", L"Extract archives", L"Test archives",
                                     L"Scan archives",          L"Convert to ZIP archives",
                                     L"Convert to 7z archives", L"Compress with DanCoolZip"};
-    const wchar_t *batchVerbs[] = {L"--batch-extract", L"--batch-test", L"--batch-scan",
+    const wchar_t *batchVerbs[] = {L"--quick-zip", L"--quick-7z", L"--quick-custom",
+                                   L"--batch-extract", L"--batch-test", L"--batch-scan",
                                    L"--batch-zip",     L"--batch-7z",   L"--compress"};
     const wchar_t *singleTitles[] = {L"Create ZIP here",
                                      L"Create 7z here",
@@ -79,8 +81,8 @@ static bool classicTest(HRESULT(WINAPI *get)(REFCLSID, REFIID, void **), const w
                                     L"--repair",    L"--split-file", L"--compress"};
     const auto expected = single ? singleTitles : batchTitles;
     const auto verbs = single ? singleVerbs : batchVerbs;
-    UINT expectedCount = single ? 11 : 6;
-    ok = ok && sub && GetMenuItemCount(sub) == static_cast<int>(expectedCount);
+    UINT expectedCount = single ? _countof(singleTitles) : _countof(batchTitles);
+    ok = ok && HRESULT_CODE(hr) == expectedCount && sub && GetMenuItemCount(sub) == static_cast<int>(expectedCount);
     for (UINT i = 0; i < expectedCount && ok; ++i)
     {
         wchar_t verb[128]{};
@@ -95,9 +97,19 @@ static bool classicTest(HRESULT(WINAPI *get)(REFCLSID, REFIID, void **), const w
     invoke.lpVerb = MAKEINTRESOURCEA(expectedCount);
     ok = ok && context->InvokeCommand(&invoke) == E_INVALIDARG;
     DestroyMenu(menu);
+    IObjectWithSite *site = nullptr;
+    IUnknown *parent = nullptr;
+    if (FAILED(context->QueryInterface(IID_PPV_ARGS(&site))))
+        return false;
+    ok = ok && SUCCEEDED(site->SetSite(factory)) && SUCCEEDED(site->GetSite(IID_PPV_ARGS(&parent))) &&
+         parent == factory;
+    if (parent)
+        parent->Release();
     menu = CreatePopupMenu();
     hr = context->QueryContextMenu(menu, 0, 100, 101, 0);
     ok = ok && SUCCEEDED(hr) && HRESULT_CODE(hr) == 2 && GetMenuItemCount(GetSubMenu(menu, 0)) == 2;
+    ok = ok && SUCCEEDED(site->SetSite(nullptr)) && FAILED(site->GetSite(IID_PPV_ARGS(&parent))) && !parent;
+    site->Release();
     DestroyMenu(menu);
     ok = ok && FAILED(init->Initialize(nullptr, nullptr, nullptr));
     menu = CreatePopupMenu();
@@ -108,6 +120,21 @@ static bool classicTest(HRESULT(WINAPI *get)(REFCLSID, REFIID, void **), const w
     init->Release();
     factory->Release();
     return ok;
+}
+static bool canRepair(IExplorerCommand *command, const wchar_t *path, bool expected)
+{
+    IShellItem *item = nullptr;
+    IShellItemArray *selection = nullptr;
+    if (FAILED(SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(&item))))
+        return false;
+    HRESULT hr = SHCreateShellItemArrayFromShellItem(item, IID_PPV_ARGS(&selection));
+    item->Release();
+    if (FAILED(hr))
+        return false;
+    EXPCMDSTATE state;
+    hr = command->GetState(selection, TRUE, &state);
+    selection->Release();
+    return SUCCEEDED(hr) && state == (expected ? ECS_ENABLED : ECS_HIDDEN);
 }
 int wmain(int argc, wchar_t **argv)
 {
@@ -146,6 +173,7 @@ int wmain(int argc, wchar_t **argv)
     IExplorerCommand *child = nullptr;
     ULONG n = 0;
     int count = 0, visible = 0;
+    IExplorerCommand *repair = nullptr;
     while (e->Next(1, &child, &n) == S_OK)
     {
         EXPCMDSTATE state;
@@ -155,6 +183,15 @@ int wmain(int argc, wchar_t **argv)
             return 10;
         if (state == ECS_ENABLED)
             visible++;
+        PWSTR title = nullptr;
+        if (FAILED(child->GetTitle(arr, &title)))
+            return 16;
+        if (wcscmp(title, L"Repair ZIP archive") == 0)
+        {
+            repair = child;
+            repair->AddRef();
+        }
+        CoTaskMemFree(title);
         child->Release();
         count++;
     }
@@ -162,16 +199,35 @@ int wmain(int argc, wchar_t **argv)
     std::wstring zip1 = std::wstring(name) + L".zip";
     std::wstring zip2 = std::wstring(name) + L"-second.zip";
     if (!MoveFileW(name, zip1.c_str()))
+    {
+        DeleteFileW(name);
         return 13;
-    HANDLE zip = CreateFileW(zip2.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    }
+    HANDLE zip = CreateFileW(zip2.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
     if (zip == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(zip1.c_str());
         return 14;
+    }
     CloseHandle(zip);
     bool classicOk = classicTest(get, zip1.c_str(), zip2.c_str(), true) &&
                      classicTest(get, zip1.c_str(), zip2.c_str(), false);
+    auto numbered = zip1 + L".001";
+    auto raw = std::wstring(name) + L".001";
+    auto renameAndCheck = [&](const std::wstring &target, bool expected) {
+        if (!MoveFileW(zip1.c_str(), target.c_str()))
+            return false;
+        zip1 = target;
+        return canRepair(repair, target.c_str(), expected);
+    };
+    bool splitOk = repair && renameAndCheck(numbered, true) && renameAndCheck(raw, false);
+    if (repair)
+        repair->Release();
     DeleteFileW(zip1.c_str());
     DeleteFileW(zip2.c_str());
-    if (!classicOk)
+    wprintf(L"Quick selections: %ls, numbered ZIP repair: %ls\n", classicOk ? L"pass" : L"fail",
+            splitOk ? L"pass" : L"fail");
+    if (!classicOk || !splitOk)
         return 15;
     e->Release();
     c->Release();

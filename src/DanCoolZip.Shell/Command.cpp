@@ -1,11 +1,14 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <appmodel.h>
+#include <wrl/client.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <string>
+#include <memory>
 #include <vector>
 #include <atomic>
 #include <new>
@@ -29,7 +32,6 @@ struct Entry
     enum class Mode
     {
         Any,
-        Single,
         Archive,
         Archives,
         Zip,
@@ -55,9 +57,9 @@ using Mode = Entry::Mode;
 // shells limit how many subcommands they enumerate and show the last
 // command unconditionally, so the last action applies to every selection.
 static const Entry entries[] = {
-    {L"Create ZIP here", L"--quick-zip", Mode::Single},
-    {L"Create 7z here", L"--quick-7z", Mode::Single},
-    {L"Compress with custom name", L"--quick-custom", Mode::Single},
+    {L"Create ZIP here", L"--quick-zip", Mode::Any},
+    {L"Create 7z here", L"--quick-7z", Mode::Any},
+    {L"Compress with custom name", L"--quick-custom", Mode::Any},
     {L"Open archive", L"--open", Mode::Archive},
     {L"Extract archive", L"--extract", Mode::Archives, L"Extract archives", L"--batch-extract"},
     {L"Extract here (smart)", L"--smart", Mode::Archive},
@@ -161,6 +163,7 @@ struct Selection
     size_t count;
     bool regularFile = false;
     bool archives = false;
+    bool numberedZip = false;
     const wchar_t *ext = L"";
 
     explicit Selection(const std::vector<std::wstring> &paths) : count(paths.size())
@@ -170,7 +173,10 @@ struct Selection
             regularFile = file(paths[0]);
             archives = regularFile && archive(paths[0]);
             if (regularFile)
+            {
                 ext = PathFindExtensionW(paths[0].c_str());
+                numberedZip = PathMatchSpecW(paths[0].c_str(), L"*.zip.001") != FALSE;
+            }
             return;
         }
         for (const auto &path : paths)
@@ -188,8 +194,6 @@ struct Selection
         {
         case Mode::Any:
             return count > 0;
-        case Mode::Single:
-            return count == 1;
         case Mode::Archive:
             return count == 1 && archives;
         case Mode::Archives:
@@ -199,7 +203,7 @@ struct Selection
         case Mode::File:
             return regularFile;
         case Mode::Zip:
-            return !_wcsicmp(ext, L".zip") || !_wcsicmp(ext, L".zipx") || !_wcsicmp(ext, L".z01");
+            return numberedZip || !_wcsicmp(ext, L".zip") || !_wcsicmp(ext, L".zipx") || !_wcsicmp(ext, L".z01");
         case Mode::Bh:
             return !_wcsicmp(ext, L".bh");
         case Mode::FirstPart:
@@ -209,17 +213,80 @@ struct Selection
     }
 };
 // Read the account preference at query time so restoring the modern menu takes effect.
-static bool useClassic(IShellItemArray *selection)
+static bool useClassic()
 {
-    DWORD count = 0;
-    if (!selection || FAILED(selection->GetCount(&count)) || !count)
-        return false;
     wchar_t value[256]{};
     DWORD size = sizeof(value);
     auto status = RegGetValueW(
         HKEY_CURRENT_USER, LR"(Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32)",
         nullptr, RRF_RT_REG_SZ, nullptr, value, &size);
     return status == ERROR_SUCCESS && value[0] == 0;
+}
+
+static bool hasPackagedMenu()
+{
+    UINT32 count = 0, size = 0;
+    auto result = GetPackagesByPackageFamily(L"DanCoolZip.Explorer_dvq171z2xy49g", &count, nullptr,
+                                             &size, nullptr);
+    return result == ERROR_INSUFFICIENT_BUFFER && count != 0;
+}
+
+// CreateProcess limits the command line to 32,767 characters. Build a private
+// Unicode environment for longer selections, leaving the caller's block alone.
+static HRESULT longSelection(const std::vector<std::wstring> &paths, std::wstring &block,
+                             std::wstring &cmd)
+{
+    if (paths.size() > 100000)
+        return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+    constexpr wchar_t prefix[] = L"DANCOOLZIP_SELECTED_";
+    std::unique_ptr<wchar_t, decltype(&FreeEnvironmentStringsW)> parent(GetEnvironmentStringsW(),
+                                                                       FreeEnvironmentStringsW);
+    if (!parent)
+        return HRESULT_FROM_WIN32(GetLastError());
+    std::wstring tail;
+    for (auto p = parent.get(); *p; p += wcslen(p) + 1)
+    {
+        int order = _wcsnicmp(p, prefix, _countof(prefix) - 1);
+        if (order == 0)
+        {
+            auto suffix = p + _countof(prefix) - 1;
+            if (wcsspn(suffix, L"0123456789") == 4 && suffix[4] == L'=')
+                continue;
+            order = wcsncmp(suffix, L"0000=", 5);
+        }
+        (order < 0 ? block : tail).append(p, wcslen(p) + 1);
+    }
+    unsigned chunks = 0;
+    size_t used = 0;
+    for (const auto &path : paths)
+    {
+        // A vertical bar cannot occur in a Windows file name.
+        if (path.empty() || path.size() > 32766 || path.find(L'|') != path.npos)
+            return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        if (!used || used + 1 + path.size() > 30000)
+        {
+            if (chunks == 1024)
+                return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
+            if (used)
+                block.push_back(L'\0');
+            wchar_t number[8];
+            StringCchPrintfW(number, _countof(number), L"%04u=", chunks++);
+            block += prefix;
+            block += number;
+            used = 0;
+        }
+        else
+        {
+            block.push_back(L'|');
+            ++used;
+        }
+        block += path;
+        used += path.size();
+    }
+    block.push_back(L'\0');
+    block += tail; // std::wstring contributes the final extra null.
+    cmd += L" --shell-selection " + std::to_wstring(paths.size()) + L" " + std::to_wstring(chunks);
+    return S_OK;
 }
 
 static HRESULT launch(int index, const std::vector<std::wstring> &p)
@@ -235,16 +302,27 @@ static HRESULT launch(int index, const std::vector<std::wstring> &p)
         const auto &entry = entries[index];
         const auto verb = entry.action(p.size());
         std::wstring cmd = quote(exe) + L" " + verb;
+        size_t header = cmd.size();
+        std::wstring environment;
         for (const auto &s : p)
         {
             cmd += L" " + quote(s);
             if (cmd.size() >= 32767)
-                return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+            {
+                if (p.size() == 1)
+                    return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+                cmd.resize(header);
+                HRESULT hr = longSelection(p, environment, cmd);
+                if (FAILED(hr))
+                    return hr;
+                break;
+            }
         }
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT,
+                            environment.empty() ? nullptr : environment.data(), nullptr, &si, &pi))
             return HRESULT_FROM_WIN32(GetLastError());
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -405,7 +483,8 @@ class Command : public IExplorerCommand
             return E_POINTER;
         if (index < 0)
         {
-            *s = useClassic(a) ? ECS_HIDDEN : ECS_ENABLED;
+            DWORD count = 0;
+            *s = a && SUCCEEDED(a->GetCount(&count)) && count && useClassic() ? ECS_HIDDEN : ECS_ENABLED;
             return S_OK;
         }
         if (!slow)
@@ -468,9 +547,10 @@ HRESULT Enumerator::Next(ULONG n, IExplorerCommand **out, ULONG *fetched)
         *fetched = i;
     return i == n ? S_OK : S_FALSE;
 }
-class Classic : public IShellExtInit, public IContextMenu
+class Classic : public IShellExtInit, public IContextMenu, public IObjectWithSite
 {
     std::atomic<ULONG> refs{1};
+    Microsoft::WRL::ComPtr<IUnknown> site;
     std::vector<std::wstring> selection;
     std::vector<int> shown;
     HBITMAP bitmap = nullptr;
@@ -514,6 +594,8 @@ class Classic : public IShellExtInit, public IContextMenu
             *out = static_cast<IShellExtInit *>(this);
         else if (id == IID_IContextMenu)
             *out = static_cast<IContextMenu *>(this);
+        else if (id == IID_IObjectWithSite)
+            *out = static_cast<IObjectWithSite *>(this);
         else
             return E_NOINTERFACE;
         AddRef();
@@ -529,6 +611,18 @@ class Classic : public IShellExtInit, public IContextMenu
         if (!n)
             delete this;
         return n;
+    }
+    HRESULT STDMETHODCALLTYPE SetSite(IUnknown *owner) override
+    {
+        site = owner;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSite(REFIID id, void **out) override
+    {
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        return site ? site->QueryInterface(id, out) : E_FAIL;
     }
     HRESULT STDMETHODCALLTYPE Initialize(PCIDLIST_ABSOLUTE, IDataObject *data, HKEY) override
     {
@@ -582,6 +676,11 @@ class Classic : public IShellExtInit, public IContextMenu
     {
         shown.clear();
         if ((flags & CMF_DEFAULTONLY) || selection.empty() || first > last)
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+        // Windows builds its combined menu in stages and adds packaged commands later.
+        // Everypane's quick menu supplies a standalone site and relies on this handler.
+        Microsoft::WRL::ComPtr<IObjectWithSite> combined;
+        if (site && SUCCEEDED(site.As(&combined)) && !useClassic() && hasPackagedMenu())
             return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
         try
         {

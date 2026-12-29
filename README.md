@@ -37,8 +37,10 @@ Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanC
 ## Use File Explorer and Everypane
 
 1. Keep the app in a permanent folder. Choose **Tools → Enable Explorer integration**.
-2. Right-click a file or folder and choose **DanCoolZip**. For the classic menu on Windows 11, use **Show more options** or press **Shift+F10**.
-3. Choose **Create ZIP here** or **Create 7z here** for one item. To combine several files or folders, select them and choose **DanCoolZip → Compress with DanCoolZip**.
+2. Select one or more files or folders. Right-click the selection and choose **DanCoolZip**. For the classic menu on Windows 11, use **Show more options** or press **Shift+F10**.
+3. Choose **Create ZIP here** or **Create 7z here** to pack the selection into one archive. Choose **Compress with DanCoolZip** to set a destination, format or password.
+
+For several items, the quick commands use the first item's parent folder for the location and name. Selecting two files in `Reports` creates `Reports.zip` in that folder. If that name exists, DanCoolZip creates `Reports (1).zip`. At a drive root, the default name is `Archive`.
 
 The classic menu uses `DanCoolZip.Shell.dll` on a local fixed drive. Select several archives to extract, test, scan or convert them together. Builds without this extension provide a basic single-item menu. **Send to → DanCoolZip** also accepts multiple items.
 
@@ -48,11 +50,11 @@ The optional [Windows 11 menu](https://learn.microsoft.com/en-us/windows/apps/de
 
 The personal build registers an [unsigned development package](https://learn.microsoft.com/en-us/windows/apps/develop/testing/loose-file-registration) from a local folder when Developer Mode is already enabled. It leaves Windows security settings and your menu preference unchanged. The classic extension works without Developer Mode.
 
-To name archives automatically, choose **Tools → Settings → Custom archive filename**. Then right-click a file or folder and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the source name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time. Existing files keep their names. DanCoolZip numbers new copies.
+To name archives automatically, choose **Tools → Settings → Custom archive filename**. Right-click the selection and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the item or parent folder name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time.
 
 The extension selects ZIP, 7z, TAR, TGZ, TBZ2, TXZ, ISO, ZIPX, LZH or BH. The pattern accepts one filename. It cannot redirect output to another folder.
 
-On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. The **Repair** command appears for ZIP, ZIPX and first `.z01` volumes. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first .001 part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
+On an archive, the menu also offers **Open**, **Extract**, **Extract here (smart)**, **Test** and **Scan**. **Repair ZIP archive** appears for ZIP, ZIPX and first `.z01` or `.zip.001` volumes. Keep all parts together. For BH, choose **Recover BH files to ZIP**. Choose **Split file** on a file or **Join parts** on the first `.001` part. Explorer extraction creates a new folder beside the archive. DanCoolZip preserves nested paths and numbers the folder if its name already exists.
 
 Registration applies only to your Windows account. To open a format by double-clicking, choose **Tools → Choose default apps** and select its extension in Windows Settings. To remove the commands, choose **Tools → Remove Explorer integration** before moving or deleting the app. The executable also accepts `--register` and `--unregister`.
 

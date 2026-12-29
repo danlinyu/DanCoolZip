@@ -85,6 +85,102 @@ static partial class Program
         Check(File.Exists(Path.Combine(root, "custom.7z")) && File.Exists(Path.Combine(root, "custom (1).7z")), "Custom archive creates 7z and preserves existing file");
         custom.Close();
 
+        var multi = Directory.CreateDirectory(Path.Combine(root, "Multi")).FullName;
+        var first = Path.Combine(multi, "one.txt");
+        var second = Path.Combine(multi, "two.txt");
+        var folder = Directory.CreateDirectory(Path.Combine(multi, "folder")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "empty"));
+        Directory.CreateDirectory(Path.Combine(folder, "nested"));
+        File.WriteAllText(first, "one");
+        File.WriteAllText(second, "two");
+        File.WriteAllText(Path.Combine(folder, "nested", "three.txt"), "three");
+        string[] selection = [first, second, folder, first];
+        bool HasSelection(string archivePath)
+        {
+            using var archive = ArchiveEngine.Open(archivePath);
+            var files = archive.Items.Where(item => !item.IsFolder).ToDictionary(
+                item => item.Path.Replace('\\', '/'), item => System.Text.Encoding.UTF8.GetString(ArchiveEngine.Preview(archive, item.Id)));
+            return files.Count == 3 && files.GetValueOrDefault("one.txt") == "one" &&
+                files.GetValueOrDefault("two.txt") == "two" && files.GetValueOrDefault("folder/nested/three.txt") == "three" &&
+                archive.Items.Any(item => item.IsFolder && item.Path.Replace('\\', '/').TrimEnd('/') == "folder/empty");
+        }
+        await main.LaunchAsync(["--quick-zip", .. selection]);
+        var multiZip = Path.Combine(multi, "Multi.zip");
+        Check(File.Exists(multiZip) && HasSelection(multiZip), "Quick ZIP combines files and folders, including empty directories");
+        var originalZip = File.ReadAllBytes(multiZip);
+        await main.LaunchAsync(["--quick-zip", .. selection]);
+        Check(originalZip.SequenceEqual(File.ReadAllBytes(multiZip)) && HasSelection(Path.Combine(multi, "Multi (1).zip")),
+            "Quick ZIP keeps an existing archive unchanged");
+        await main.LaunchAsync(["--quick-7z", .. selection]);
+        Check(HasSelection(Path.Combine(multi, "Multi.7z")), "Quick 7z combines files and folders");
+        var multiCustom = new MainWindow(false, options: new Preferences { CustomNamePattern = "${NAME}-custom.7z" });
+        Show(multiCustom);
+        await multiCustom.LaunchAsync(["--quick-custom", .. selection]);
+        Check(HasSelection(Path.Combine(multi, "Multi-custom.7z")), "Custom quick archive uses the selection folder name");
+        multiCustom.Close();
+        var other = Directory.CreateDirectory(Path.Combine(root, "Other")).FullName;
+        var otherFile = Path.Combine(other, "other.txt");
+        File.WriteAllText(otherFile, "other");
+        await main.LaunchAsync(["--quick-zip", first, otherFile]);
+        using (var mixedParents = ArchiveEngine.Open(Path.Combine(multi, "Multi (2).zip")))
+            Check(mixedParents.Items.Count(item => !item.IsFolder) == 2 &&
+                mixedParents.Items.Any(item => item.Path == "other.txt"), "Quick ZIP accepts sources from different folders");
+        bool rejectedInsideFolder = false;
+        try { await main.LaunchAsync(["--quick-zip", first, multi]); }
+        catch (IOException) { rejectedInsideFolder = true; }
+        Check(rejectedInsideFolder, "Quick archive rejects output inside a selected folder");
+
+        const string shellPrefix = "DANCOOLZIP_SELECTED_";
+        const string unrelatedName = "DANCOOLZIP_SELECTED_NOT_A_CHUNK";
+        string? unrelatedBefore = Environment.GetEnvironmentVariable(unrelatedName);
+        var payload = Directory.CreateDirectory(Path.Combine(root, "Payload")).FullName;
+        var longPaths = Enumerable.Range(0, 240).Select(i => Path.Combine(payload,
+            $"文件 {i:D3} " + new string('x', 145) + ".txt")).ToArray();
+        foreach (var path in longPaths) File.WriteAllText(path, Path.GetFileName(path));
+        var existing = Path.Combine(payload, "Payload.zip");
+        File.WriteAllText(existing, "existing archive");
+        try
+        {
+            Environment.SetEnvironmentVariable(unrelatedName, "keep");
+            Environment.SetEnvironmentVariable(shellPrefix + "0000", string.Join('|', longPaths.Take(120)));
+            Environment.SetEnvironmentVariable(shellPrefix + "0001", string.Join('|', longPaths.Skip(120)));
+            Check(longPaths.Sum(path => path.Length + 1) > 32767, "Shell selection exceeds the command line limit");
+            await main.LaunchAsync(["--quick-zip", "--shell-selection", "240", "2"]);
+            using (var archive = ArchiveEngine.Open(Path.Combine(payload, "Payload (1).zip")))
+            {
+                var item = archive.Items.Single(entry => entry.Path == Path.GetFileName(longPaths[0]));
+                Check(archive.Items.Count(entry => !entry.IsFolder) == 240 &&
+                    System.Text.Encoding.UTF8.GetString(ArchiveEngine.Preview(archive, item.Id)) == Path.GetFileName(longPaths[0]) &&
+                    File.ReadAllText(existing) == "existing archive", "Long Unicode shell selection creates one archive and keeps the existing file");
+            }
+            Check(Environment.GetEnvironmentVariable(shellPrefix + "0000") == null &&
+                Environment.GetEnvironmentVariable(shellPrefix + "0001") == null &&
+                Environment.GetEnvironmentVariable(unrelatedName) == "keep", "Shell selection variables are cleared without changing unrelated variables");
+
+            bool InvalidSelection(string[] args, string? chunk0, string? chunk1 = null)
+            {
+                Environment.SetEnvironmentVariable(shellPrefix + "0000", chunk0);
+                Environment.SetEnvironmentVariable(shellPrefix + "0001", chunk1);
+                bool rejected = false;
+                try { MainWindow.ExpandShellSelection(args); }
+                catch (InvalidDataException) { rejected = true; }
+                return rejected && Environment.GetEnvironmentVariable(shellPrefix + "0000") == null &&
+                    Environment.GetEnvironmentVariable(shellPrefix + "0001") == null;
+            }
+            Check(InvalidSelection(["--quick-zip", "--shell-selection", "2", "2"], longPaths[0]), "Missing shell chunk rejects the whole selection");
+            Check(InvalidSelection(["--quick-zip", "--shell-selection", "2", "1"], longPaths[0]), "Mismatched shell selection count is rejected");
+            Check(InvalidSelection(["--quick-zip", "--shell-selection", "bad", "1"], longPaths[0]), "Malformed shell selection count is rejected");
+            Check(InvalidSelection(["--quick-zip", "--shell-selection", "2", "1"], longPaths[0] + "|"), "Empty shell selection path is rejected");
+            Check(InvalidSelection(["--quick-zip", "--shell-selection", "1", "1"], "relative.txt"), "Relative shell selection path is rejected");
+            Check(InvalidSelection(["--open", "--shell-selection", "1", "1"], longPaths[0]), "Unsupported shell selection verb is rejected");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(shellPrefix + "0000", null);
+            Environment.SetEnvironmentVariable(shellPrefix + "0001", null);
+            Environment.SetEnvironmentVariable(unrelatedName, unrelatedBefore);
+        }
+
         await main.LaunchAsync(["--quick-zip", sample]);
         var zip = Path.ChangeExtension(sample, ".zip");
         Check(File.Exists(zip) && main.AddButton.IsEnabled, "Quick ZIP opens an editable archive");

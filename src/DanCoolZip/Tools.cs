@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls.Primitives;
@@ -11,16 +12,17 @@ public partial class MainWindow
 {
     internal async Task LaunchAsync(string[] args)
     {
+        args = ExpandShellSelection(args);
         if (args is ["--split-file", var split]) { await SplitFileAsync(split); return; }
         if (args is ["--join-file", var first]) { await JoinFileAsync(first); return; }
-        if (args is ["--quick-custom", var customSource])
+        if (args is ["--quick-custom", .. var customSources] && customSources.Length > 0)
         {
-            await QuickCreateAsync(customSource);
+            await QuickCreateAsync(customSources);
             return;
         }
-        if (args is ["--quick-zip" or "--quick-7z", var source])
+        if (args is ["--quick-zip" or "--quick-7z", .. var sources] && sources.Length > 0)
         {
-            await QuickCreateAsync(source, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
+            await QuickCreateAsync(sources, args[0] == "--quick-zip" ? ArchiveKind.Zip : ArchiveKind.SevenZip);
             return;
         }
         if (args is ["--batch" or "--batch-test" or "--batch-scan" or "--batch-extract" or "--batch-zip" or "--batch-7z", ..])
@@ -56,6 +58,49 @@ public partial class MainWindow
             case "--test": await TestAsync(); break;
             case "--scan" when !preferences.ScanOnOpen: await ScanAsync(); break;
         }
+    }
+
+    internal static string[] ExpandShellSelection(string[] args)
+    {
+        if (!args.Contains("--shell-selection")) return args;
+        const string prefix = "DANCOOLZIP_SELECTED_";
+        const int maxChunks = 1024;
+        var values = new Dictionary<int, string>();
+        for (int i = 0; i < maxChunks; i++)
+        {
+            string name = prefix + i.ToString("D4", CultureInfo.InvariantCulture);
+            if (Environment.GetEnvironmentVariable(name) is not string value) continue;
+            Environment.SetEnvironmentVariable(name, null);
+            values.Add(i, value);
+        }
+
+        if (args is not ["--quick-zip" or "--quick-7z" or "--quick-custom" or "--compress" or
+            "--batch-test" or "--batch-scan" or "--batch-extract" or "--batch-zip" or "--batch-7z",
+            "--shell-selection", var countText, var chunksText] ||
+            !int.TryParse(countText, NumberStyles.None, CultureInfo.InvariantCulture, out int count) ||
+            count is < 1 or > 100000 ||
+            !int.TryParse(chunksText, NumberStyles.None, CultureInfo.InvariantCulture, out int chunks) ||
+            chunks < 1 || values.Count != chunks)
+            throw new InvalidDataException("Invalid shell selection.");
+
+        var paths = new List<string>(count);
+        var invalidNameChars = Path.GetInvalidFileNameChars();
+        var invalidPathChars = Path.GetInvalidPathChars();
+        for (int i = 0; i < chunks; i++)
+        {
+            if (!values.TryGetValue(i, out string? value)) throw new InvalidDataException("Missing shell selection chunk.");
+            foreach (string path in value.Split('|'))
+            {
+                if (!Path.IsPathFullyQualified(path) || path.IndexOfAny(invalidPathChars) >= 0 ||
+                    path[Path.GetPathRoot(path)!.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                        .Any(part => part.IndexOfAny(invalidNameChars) >= 0))
+                    throw new InvalidDataException("Invalid shell selection path.");
+                paths.Add(path);
+                if (paths.Count > count) throw new InvalidDataException("Shell selection count does not match.");
+            }
+        }
+        if (paths.Count != count) throw new InvalidDataException("Shell selection count does not match.");
+        return [args[0], .. paths];
     }
 
     private void ToolsClick(object sender, RoutedEventArgs e)

@@ -219,20 +219,32 @@ public partial class MainWindow
             await OpenAsync(source.FilePath, choices[selection.SelectedIndex].Code, password);
     }
 
-    internal Task QuickCreateAsync(string source, ArchiveKind? selected = null)
+    internal Task QuickCreateAsync(IReadOnlyList<string> sources, ArchiveKind? selected = null)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
-        var parent = Path.GetDirectoryName(full) ?? throw new IOException("Select a file or folder.");
-        string name = Directory.Exists(full) ? Path.GetFileName(full) : Path.GetFileNameWithoutExtension(full);
+        var paths = sources.Select(source => Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (paths.Length == 0) throw new IOException("Select a file or folder.");
+        var parent = Path.GetDirectoryName(paths[0]) ?? throw new IOException("Select a file or folder.");
+        string name = paths.Length == 1
+            ? (Directory.Exists(paths[0]) ? Path.GetFileName(paths[0]) : Path.GetFileNameWithoutExtension(paths[0]))
+            : Path.GetFileName(Path.TrimEndingDirectorySeparator(parent));
+        if (string.IsNullOrEmpty(name)) name = "Archive";
         var (filename, kind) = selected is ArchiveKind chosen
             ? (name + ArchiveFormats.Suffixes[(int)chosen], chosen)
             : CustomFilename.Expand(preferences.CustomNamePattern, name, DateTime.Now);
         string target = Path.Combine(parent, filename);
         for (int i = 1; Path.Exists(target); i++)
             target = Path.Combine(parent, $"{Path.GetFileNameWithoutExtension(filename)} ({i}){Path.GetExtension(filename)}");
+        foreach (var path in paths.Where(Directory.Exists))
+        {
+            string relative = Path.GetRelativePath(path, target);
+            if (!Path.IsPathRooted(relative) && relative != ".." &&
+                !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw new IOException("The archive cannot be created inside a selected folder.");
+        }
         return RunAsync("Creating archive", target, null, (_, progress, token) =>
         {
-            ArchiveEngine.Create(target, [full], kind, PackingLevel.Normal, progress: progress, token: token, threads: preferences.Threads);
+            ArchiveEngine.Create(target, paths, kind, PackingLevel.Normal, progress: progress, token: token, threads: preferences.Threads);
             var created = new Browser(ArchiveEngine.Open(target));
             return () =>
             {
