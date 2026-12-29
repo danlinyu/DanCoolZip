@@ -34,12 +34,13 @@ wsl = os.name != 'nt'
 base = '/mnt/c/Windows/Temp' if wsl else None
 with tempfile.TemporaryDirectory(prefix='dancoolzip-shell-', dir=base) as folder:
     work = Path(folder)
-    for name in ('Command.cpp', 'test.cpp'):
+    for name in ('Command.cpp', 'test.cpp', 'Preview.cpp', 'Listing.cpp', 'Listing.h', 'testpreview.cpp'):
         shutil.copyfile(root / name, work / name)
     (work / 'DanCoolZip.ico').write_bytes(ico)
     (work / 'Shell.rc').write_text('101 ICON "DanCoolZip.ico"\n')
     (work / 'Extensions.inc').write_text(', '.join(f'L"{s}"' for s in extensions))
     (work / 'Shell.def').write_text('EXPORTS\n DllGetClassObject=ShellGetClassObject PRIVATE\n DllCanUnloadNow=ShellCanUnloadNow PRIVATE\n')
+    (work / 'Preview.def').write_text('EXPORTS\n DllGetClassObject PRIVATE\n DllCanUnloadNow PRIVATE\n')
     script = r'''@echo off
 setlocal
 set "DIR="
@@ -48,8 +49,11 @@ if not defined DIR exit /b 1
 call "%DIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 rc /nologo Shell.rc || exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD Command.cpp Shell.res /link /def:Shell.def /out:DanCoolZip.Shell.dll || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD Preview.cpp Listing.cpp /link /def:Preview.def /out:DanCoolZip.Preview.dll || exit /b 1
 cl /nologo /std:c++17 /EHsc /MT test.cpp /Fe:test.exe || exit /b 1
-test.exe "%CD%\DanCoolZip.Shell.dll"
+test.exe "%CD%\DanCoolZip.Shell.dll" || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /MT testpreview.cpp Listing.obj /Fe:testpreview.exe || exit /b 1
+testpreview.exe "%CD%\DanCoolZip.Preview.dll"
 exit /b %errorlevel%
 '''
     (work / 'build.cmd').write_bytes(script.replace('\n', '\r\n').encode('ascii'))
@@ -58,3 +62,4 @@ exit /b %errorlevel%
     out.mkdir(exist_ok=True)
     (out / 'DanCoolZip.png').write_bytes(png)
     shutil.copyfile(work / 'DanCoolZip.Shell.dll', out / 'DanCoolZip.Shell.dll')
+    shutil.copyfile(work / 'DanCoolZip.Preview.dll', out / 'DanCoolZip.Preview.dll')

@@ -143,8 +143,8 @@ public partial class MainWindow
             string path = Environment.ProcessPath!;
             bool remove = ExplorerIntegration.IsInstalled(path);
             string message = remove
-                ? "Remove DanCoolZip from the Explorer menu and the list of default apps for this Windows account?"
-                : $"Add DanCoolZip to the Explorer menu and the list of default apps for this Windows account? Keep this copy in place.\n\n{path}";
+                ? "Remove DanCoolZip from the Explorer menu, Preview pane and list of default apps for this Windows account?"
+                : $"Add DanCoolZip to the Explorer menu and list of default apps for this Windows account? This also enables available archive previews and keeps existing preview handlers. Keep this copy in place.\n\n{path}";
             if (MessageBox.Show(this, message, "Explorer integration", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             ExplorerItem.IsEnabled = false;
             string? notice = await Task.Run(() => remove ? ExplorerIntegration.Remove() : ExplorerIntegration.Install(path));

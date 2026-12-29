@@ -6,7 +6,7 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 ## Get started
 
-Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds multi-selection commands in Explorer and support for Everypane’s quick menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
+Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds Explorer previews, multi-selection commands and support for Everypane’s quick menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
 The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for protected archives, solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The disc build verifies pinned [CompressionWorkbench](https://github.com/Hawkynt/CompressionWorkbench/tree/fe7920a7bc8f3940093d1d1d155700b2cb6ff450) sources. It links [Hawkynt.Compression.Core](https://www.nuget.org/packages/Hawkynt.Compression.Core/1.0.0.776). Keep the helper binaries, licenses and disc reader source bundle together. Rebuild the ACE and ZPAQ helpers when upgrading from 0.5.1. The current helpers read a supplied password from a private input pipe.
 
@@ -43,6 +43,10 @@ Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanC
 For several items, the quick commands use the first item's parent folder for the location and name. Selecting two files in `Reports` creates `Reports.zip` in that folder. If that name exists, DanCoolZip creates `Reports (1).zip`. At a drive root, the default name is `Archive`.
 
 The classic menu uses `DanCoolZip.Shell.dll` on a local fixed drive. Select several archives to extract, test, scan or convert them together. Builds without this extension provide a basic single-item menu. **Send to → DanCoolZip** also accepts multiple items.
+
+To see what an archive contains, select it in Explorer and press **Alt+P** to show the Preview pane. The pane lists names, folders and unpacked sizes for up to 200 entries. The heading gives the total count. Open DanCoolZip to search the whole list, enter a password or check the files.
+
+The [preview handler](https://learn.microsoft.com/en-us/windows/win32/shell/building-preview-handlers) reads metadata without extracting files or starting the app. It leaves existing preview handlers and Windows preview settings in place. Windows runs the reader in its separate preview host. Registration copies the reader and its archive library to `%LOCALAPPDATA%\DanCoolZip\Preview` so the Windows 11 menu package can stay registered. Removal clears these copies when Windows releases them. If a file is still in use, the next registration or removal retries cleanup.
 
 In Everypane for Windows, open **Settings → Right-click menu…** and enable **DanCoolZip**. If Everypane was already running during registration, reopen it to reload its list of extensions. The quick menu and **More Windows options** use the same commands for local files and folders.
 

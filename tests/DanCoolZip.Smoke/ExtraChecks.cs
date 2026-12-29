@@ -64,8 +64,96 @@ static partial class Program
             ExplorerIntegration.Remove(root);
             ExplorerIntegration.Remove(root);
             Check(!ExplorerIntegration.IsInstalled(root, exe), "Explorer integration removed");
+            PreviewRegistration(root);
         }
         finally { Registry.CurrentUser.DeleteSubKeyTree(name, false); }
+    }
+
+    static void PreviewRegistration(RegistryKey root)
+    {
+        const string classes = @"Software\Classes\";
+        string Handler(string association) => association + @"\shellex\" + ExplorerPreview.HandlerId;
+        string? Read(string path, string name = "")
+        {
+            using var key = root.OpenSubKey(path);
+            return key?.GetValue(name) as string;
+        }
+        void Write(string path, string name, string value)
+        {
+            using var key = root.CreateSubKey(path);
+            key.SetValue(name, value);
+        }
+        const string other = "{E04B3028-A428-4AD4-AFE6-9A61876645AD}";
+        string server = classes + @"CLSID\" + ExplorerPreview.ClassId;
+        const string handlers = @"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers";
+        var folder = Directory.CreateTempSubdirectory("dcz-preview-");
+        try
+        {
+            var first = folder.CreateSubdirectory("First");
+            var upgrade = folder.CreateSubdirectory("Upgrade");
+            string Exe(DirectoryInfo directory) => Path.Combine(directory.FullName, "DanCoolZip.exe");
+            string cache = folder.CreateSubdirectory("Preview").FullName;
+            var unrelated = Directory.CreateDirectory(Path.Combine(cache, new string('A', 64)));
+            string untouched = Path.Combine(unrelated.FullName, "DanCoolZip.Preview.dll");
+            File.WriteAllText(untouched, "unrelated");
+            foreach (var directory in new[] { first, upgrade })
+            {
+                File.WriteAllText(Path.Combine(directory.FullName, "DanCoolZip.Preview.dll"), "reader");
+                File.WriteAllText(Path.Combine(directory.CreateSubdirectory("x64").FullName, "7z.dll"), directory.Name);
+            }
+            using var machine = root.CreateSubKey("MachineClasses");
+            Write(classes + ".zip", "", "Existing.Zip.App");
+            Write(handlers, other, "Other preview");
+            Write(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowPreviewHandlers", "0");
+            ExplorerIntegration.Install(root, Exe(first), machine, cache);
+            string? staged = Read(server + @"\InprocServer32");
+            ExplorerIntegration.Install(root, Exe(first), machine, cache);
+            Check(ExplorerPreview.Extensions.All(extension => Read(classes + Handler(extension)) == ExplorerPreview.ClassId),
+                "Preview registers every supported container alias without changing file defaults");
+            Check(Read(server + @"\InprocServer32") == staged &&
+                Read(server + @"\InprocServer32", "ThreadingModel") == "Apartment" &&
+                Read(server, "AppID") == "{6D2B5079-2F0B-48DD-AB7F-97CEC514D30B}" &&
+                Read(handlers, ExplorerPreview.ClassId) == "DanCoolZip archive preview" &&
+                ExplorerIntegration.IsInstalled(root, Exe(first), machine, cache), "Preview uses the native 64-bit Prevhost registration");
+            Check(staged != null && Path.GetDirectoryName(Path.GetDirectoryName(staged)) == cache &&
+                File.ReadAllText(staged) == "reader" &&
+                File.ReadAllText(Path.Combine(Path.GetDirectoryName(staged)!, "x64", "7z.dll")) == "First",
+                "Preview stages a private copy outside the menu package and reuses it on repeat registration");
+            using (var key = machine.CreateSubKey(Handler(".rar"))) key.SetValue("", other);
+            using (var key = machine.CreateSubKey(".cab")) key.SetValue("", "Machine.Cab");
+            using (var key = machine.CreateSubKey(Handler("Machine.Cab"))) key.SetValue("", other);
+            Write(@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.tar\UserChoice", "ProgId", "Chosen.Tar");
+            Write(classes + Handler("Chosen.Tar"), "", other);
+            Write(classes + ".cbz", "PerceivedType", "archive");
+            Write(classes + Handler(@"SystemFileAssociations\archive"), "", other);
+            Write(classes + Handler(".cb7"), "", other);
+            Write(classes + Handler(@"SystemFileAssociations\.zipx"), "", other);
+            ExplorerIntegration.Install(root, Exe(upgrade), machine, cache);
+            string? updated = Read(server + @"\InprocServer32");
+            Check(updated != null && updated != staged && !File.Exists(staged) &&
+                File.ReadAllText(Path.Combine(Path.GetDirectoryName(updated)!, "x64", "7z.dll")) == "Upgrade" &&
+                ExplorerIntegration.IsInstalled(root, Exe(upgrade), machine, cache), "Preview upgrade updates the DLL path");
+            Check(new[] { ".rar", ".cab", ".tar", ".cbz", ".zipx" }.All(extension => Read(classes + Handler(extension)) == null) &&
+                Read(classes + Handler(".cb7")) == other, "Preview preserves machine, ProgID, user choice and fallback handlers");
+            Check(Read(classes + ".zip") == "Existing.Zip.App" && Read(handlers, other) == "Other preview" &&
+                Read(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowPreviewHandlers") == "0",
+                "Preview does not change default applications, other handlers or preview settings");
+            File.Delete(Path.Combine(upgrade.FullName, "DanCoolZip.Preview.dll"));
+            ExplorerIntegration.Install(root, Exe(upgrade), machine, cache);
+            Check(Read(server + @"\InprocServer32") == null && Read(handlers, ExplorerPreview.ClassId) == null &&
+                !File.Exists(updated) && Read(classes + Handler(".zip")) == null && ExplorerIntegration.IsInstalled(root, Exe(upgrade), machine, cache),
+                "A missing preview DLL removes stale preview registration and preserves the menu fallback");
+            ExplorerIntegration.Install(root, Exe(first), machine, cache);
+            Write(classes + Handler(".zip"), "", other);
+            ExplorerIntegration.Remove(root, cache);
+            ExplorerIntegration.Remove(root, cache);
+            Check(File.ReadAllText(untouched) == "unrelated", "Preview cleanup leaves unrelated files untouched");
+            Check(Read(server + @"\InprocServer32") == null && Read(handlers, ExplorerPreview.ClassId) == null &&
+                !File.Exists(staged) && Read(classes + Handler(".zip")) == other && Read(classes + Handler(".cb7")) == other &&
+                Read(handlers, other) == "Other preview" && Read(classes + ".zip") == "Existing.Zip.App",
+                "Preview uninstall preserves replacement handlers and file defaults");
+        }
+        finally { folder.Delete(true); }
     }
 
     static async Task Vault(string root)

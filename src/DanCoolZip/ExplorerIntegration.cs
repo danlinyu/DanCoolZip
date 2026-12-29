@@ -20,10 +20,13 @@ internal static class ExplorerIntegration
         Classes + @"Directory\shellex\ContextMenuHandlers\DanCoolZip"
     ];
     private static string[] Extensions => ArchiveFormats.Extensions;
+    private static string PreviewFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DanCoolZip", "Preview");
 
     internal static string? Install(string exePath)
     {
-        Install(Registry.CurrentUser, exePath);
+        using var machineClasses = Registry.LocalMachine.OpenSubKey(@"Software\Classes");
+        Install(Registry.CurrentUser, exePath, machineClasses, PreviewFolder);
         SendToShortcut(exePath);
         string? notice = NativeExplorer.Update(exePath);
         NotifyAssociationsChanged();
@@ -32,14 +35,18 @@ internal static class ExplorerIntegration
 
     internal static string? Remove()
     {
-        Remove(Registry.CurrentUser);
+        Remove(Registry.CurrentUser, PreviewFolder);
         SendToShortcut(null);
         string? notice = NativeExplorer.Update(null);
         NotifyAssociationsChanged();
         return notice;
     }
 
-    internal static bool IsInstalled(string exePath) => IsInstalled(Registry.CurrentUser, exePath);
+    internal static bool IsInstalled(string exePath)
+    {
+        using var machineClasses = Registry.LocalMachine.OpenSubKey(@"Software\Classes");
+        return IsInstalled(Registry.CurrentUser, exePath, machineClasses, PreviewFolder);
+    }
 
     // A Send To shortcut passes the whole selection to one Create window.
     private static void SendToShortcut(string? exePath)
@@ -66,7 +73,7 @@ internal static class ExplorerIntegration
     }
 
     // root is HKCU in production; tests can supply a temporary key instead.
-    internal static void Install(RegistryKey root, string exePath)
+    internal static void Install(RegistryKey root, string exePath, RegistryKey? machineClasses = null, string? previewFolder = null)
     {
         var library = MenuLibrary(exePath);
         foreach (var entry in RegistryPlan(exePath, library))
@@ -76,6 +83,7 @@ internal static class ExplorerIntegration
         }
         // Explorer combines both registrations for multiple items. Keep just one.
         RemoveMenu(root, handler: library == null);
+        if (previewFolder != null) ExplorerPreview.Install(root, exePath, machineClasses, previewFolder);
     }
 
     private static string? MenuLibrary(string exePath)
@@ -94,7 +102,7 @@ internal static class ExplorerIntegration
         if (handler) root.DeleteSubKeyTree(MenuServer, false);
     }
 
-    internal static bool IsInstalled(RegistryKey root, string exePath)
+    internal static bool IsInstalled(RegistryKey root, string exePath, RegistryKey? machineClasses = null, string? previewFolder = null)
     {
         foreach (var entry in RegistryPlan(exePath, MenuLibrary(exePath)))
         {
@@ -102,11 +110,12 @@ internal static class ExplorerIntegration
             if (key?.GetValue(entry.Name) is not string value || value != entry.Value)
                 return false;
         }
-        return true;
+        return previewFolder == null || ExplorerPreview.IsInstalled(root, exePath, machineClasses, previewFolder);
     }
 
-    internal static void Remove(RegistryKey root)
+    internal static void Remove(RegistryKey root, string? previewFolder = null)
     {
+        if (previewFolder != null) ExplorerPreview.Remove(root, previewFolder);
         RemoveMenu(root, handler: true);
         RemoveMenu(root, handler: false);
         foreach (var path in new[] { Classes + ProgId, Capabilities })
