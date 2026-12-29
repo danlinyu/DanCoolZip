@@ -3,15 +3,23 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
+#include <shlobj.h>
+#include <shellapi.h>
 #include <string>
 #include <vector>
 #include <atomic>
 #include <new>
+#include <strsafe.h>
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 static const CLSID CLSID_Command = {
     0x42dbe024, 0xab21, 0x44ec, {0x97, 0xa0, 0x38, 0xa8, 0xb4, 0x49, 0xe9, 0x05}};
+static const CLSID CLSID_Classic = {
+    0xb6634c9a, 0x51f3, 0x41c4, {0xa8, 0x29, 0x9e, 0x35, 0x38, 0xed, 0xf7, 0x63}};
 static HMODULE moduleHandle;
 static std::atomic<long> objects{0}, locks{0};
 struct Entry
@@ -32,6 +40,15 @@ struct Entry
     } mode;
     const wchar_t *batchTitle = nullptr;
     const wchar_t *batchVerb = nullptr;
+
+    const wchar_t *label(size_t count) const
+    {
+        return count > 1 && batchTitle ? batchTitle : title;
+    }
+    const wchar_t *action(size_t count) const
+    {
+        return count > 1 && batchVerb ? batchVerb : verb;
+    }
 };
 using Mode = Entry::Mode;
 // Share three verbs between single and batch selections. Some Windows
@@ -117,7 +134,7 @@ static bool paths(IShellItemArray *a, std::vector<std::wstring> &out)
             return false;
         HRESULT hr = item->GetDisplayName(SIGDN_FILESYSPATH, &p);
         item->Release();
-        if (FAILED(hr))
+        if (FAILED(hr) || !p)
             return false;
         try
         {
@@ -137,51 +154,65 @@ static bool file(const std::wstring &p)
     auto attributes = GetFileAttributesW(p.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
-static bool allowed(Mode mode, const std::vector<std::wstring> &p)
+// A folder can have an archive extension. Check attributes once per selection,
+// after ruling out mixed extensions without opening network paths.
+struct Selection
 {
-    if (p.empty())
-        return false;
-    if (mode == Mode::Any)
-        return true;
-    if (mode == Mode::Multiple || mode == Mode::Archives)
+    size_t count;
+    bool regularFile = false;
+    bool archives = false;
+    const wchar_t *ext = L"";
+
+    explicit Selection(const std::vector<std::wstring> &paths) : count(paths.size())
     {
-        if (mode == Mode::Multiple && p.size() < 2)
-            return false;
-        for (auto &s : p)
-            if (!archive(s) || !file(s))
-                return false;
-        return true;
+        if (count == 1)
+        {
+            regularFile = file(paths[0]);
+            archives = regularFile && archive(paths[0]);
+            if (regularFile)
+                ext = PathFindExtensionW(paths[0].c_str());
+            return;
+        }
+        for (const auto &path : paths)
+            if (!archive(path))
+                return;
+        for (const auto &path : paths)
+            if (!file(path))
+                return;
+        archives = count > 0;
     }
-    if (p.size() != 1)
-        return false;
-    if (mode == Mode::Single)
-        return true;
-    if (!file(p[0]))
-        return false;
-    auto ext = PathFindExtensionW(p[0].c_str());
-    switch (mode)
+
+    bool allows(Mode mode) const
     {
-    case Mode::Zip:
-        return !_wcsicmp(ext, L".zip") || !_wcsicmp(ext, L".zipx") || !_wcsicmp(ext, L".z01");
-    case Mode::Bh:
-        return !_wcsicmp(ext, L".bh");
-    case Mode::Archive:
-        return archive(p[0]);
-    case Mode::File:
-        return true;
-    case Mode::FirstPart:
-        return !_wcsicmp(ext, L".001");
-    default:
+        switch (mode)
+        {
+        case Mode::Any:
+            return count > 0;
+        case Mode::Single:
+            return count == 1;
+        case Mode::Archive:
+            return count == 1 && archives;
+        case Mode::Archives:
+            return archives;
+        case Mode::Multiple:
+            return count > 1 && archives;
+        case Mode::File:
+            return regularFile;
+        case Mode::Zip:
+            return !_wcsicmp(ext, L".zip") || !_wcsicmp(ext, L".zipx") || !_wcsicmp(ext, L".z01");
+        case Mode::Bh:
+            return !_wcsicmp(ext, L".bh");
+        case Mode::FirstPart:
+            return !_wcsicmp(ext, L".001");
+        }
         return false;
     }
-}
-// The account-wide classic menu override makes Explorer combine packaged
-// commands with our registry submenu. The latter handles single items only.
-// Read the preference at query time so restoring the modern menu takes effect.
+};
+// Read the account preference at query time so restoring the modern menu takes effect.
 static bool useClassic(IShellItemArray *selection)
 {
     DWORD count = 0;
-    if (!selection || FAILED(selection->GetCount(&count)) || count != 1)
+    if (!selection || FAILED(selection->GetCount(&count)) || !count)
         return false;
     wchar_t value[256]{};
     DWORD size = sizeof(value);
@@ -189,6 +220,40 @@ static bool useClassic(IShellItemArray *selection)
         HKEY_CURRENT_USER, LR"(Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32)",
         nullptr, RRF_RT_REG_SZ, nullptr, value, &size);
     return status == ERROR_SUCCESS && value[0] == 0;
+}
+
+static HRESULT launch(int index, const std::vector<std::wstring> &p)
+{
+    if (index < 0 || index >= static_cast<int>(_countof(entries)) ||
+        !Selection(p).allows(entries[index].mode))
+        return E_INVALIDARG;
+    try
+    {
+        auto exe = exePath();
+        if (exe.empty())
+            return E_FAIL;
+        const auto &entry = entries[index];
+        const auto verb = entry.action(p.size());
+        std::wstring cmd = quote(exe) + L" " + verb;
+        for (const auto &s : p)
+        {
+            cmd += L" " + quote(s);
+            if (cmd.size() >= 32767)
+                return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        }
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+            return HRESULT_FROM_WIN32(GetLastError());
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return S_OK;
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
 }
 
 class Command;
@@ -300,8 +365,9 @@ class Command : public IExplorerCommand
             return SHStrDupW(L"DanCoolZip", out);
         const auto &entry = entries[index];
         DWORD count = 0;
-        bool batch = entry.batchTitle && selection && SUCCEEDED(selection->GetCount(&count)) && count > 1;
-        return SHStrDupW(batch ? entry.batchTitle : entry.title, out);
+        if (selection)
+            selection->GetCount(&count);
+        return SHStrDupW(entry.label(count), out);
     }
     HRESULT STDMETHODCALLTYPE GetIcon(IShellItemArray *, LPWSTR *out) override
     {
@@ -312,7 +378,7 @@ class Command : public IExplorerCommand
             auto p = exePath();
             return p.empty() ? E_FAIL : SHStrDupW((p + L",0").c_str(), out);
         }
-        catch (const std::bad_alloc &)
+        catch (...)
         {
             return E_OUTOFMEMORY;
         }
@@ -344,42 +410,27 @@ class Command : public IExplorerCommand
         }
         if (!slow)
             return E_PENDING;
-        std::vector<std::wstring> p;
-        *s = paths(a, p) && allowed(entries[index].mode, p) ? ECS_ENABLED : ECS_HIDDEN;
-        return S_OK;
+        try
+        {
+            std::vector<std::wstring> p;
+            *s = paths(a, p) && Selection(p).allows(entries[index].mode) ? ECS_ENABLED : ECS_HIDDEN;
+            return S_OK;
+        }
+        catch (...)
+        {
+            return E_OUTOFMEMORY;
+        }
     }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray *a, IBindCtx *) override
     {
         if (index < 0)
             return E_NOTIMPL;
-        std::vector<std::wstring> p;
-        if (!paths(a, p) || !allowed(entries[index].mode, p))
-            return E_INVALIDARG;
         try
         {
-            auto exe = exePath();
-            if (exe.empty())
-                return E_FAIL;
-            const auto &entry = entries[index];
-            const auto verb = p.size() > 1 && entry.batchVerb ? entry.batchVerb : entry.verb;
-            std::wstring cmd = quote(exe) + L" " + verb;
-            for (const auto &s : p)
-            {
-                cmd += L" " + quote(s);
-                if (cmd.size() >= 32767)
-                    return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
-            }
-            STARTUPINFOW si{};
-            si.cb = sizeof(si);
-            PROCESS_INFORMATION pi{};
-            if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si,
-                                &pi))
-                return HRESULT_FROM_WIN32(GetLastError());
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return S_OK;
+            std::vector<std::wstring> p;
+            return paths(a, p) ? launch(index, p) : E_INVALIDARG;
         }
-        catch (const std::bad_alloc &)
+        catch (...)
         {
             return E_OUTOFMEMORY;
         }
@@ -417,12 +468,234 @@ HRESULT Enumerator::Next(ULONG n, IExplorerCommand **out, ULONG *fetched)
         *fetched = i;
     return i == n ? S_OK : S_FALSE;
 }
+class Classic : public IShellExtInit, public IContextMenu
+{
+    std::atomic<ULONG> refs{1};
+    std::vector<std::wstring> selection;
+    std::vector<int> shown;
+    HBITMAP bitmap = nullptr;
+
+    HBITMAP menuIcon()
+    {
+        if (bitmap)
+            return bitmap;
+        auto icon =
+            static_cast<HICON>(LoadImageW(moduleHandle, MAKEINTRESOURCEW(101), IMAGE_ICON,
+                                          GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+        if (!icon)
+            return nullptr;
+        ICONINFO info{};
+        if (GetIconInfo(icon, &info))
+        {
+            DeleteObject(info.hbmMask);
+            bitmap = info.hbmColor;
+        }
+        DestroyIcon(icon);
+        return bitmap;
+    }
+
+  public:
+    Classic()
+    {
+        ++objects;
+    }
+    ~Classic()
+    {
+        if (bitmap)
+            DeleteObject(bitmap);
+        --objects;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override
+    {
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        if (id == IID_IUnknown || id == IID_IShellExtInit)
+            *out = static_cast<IShellExtInit *>(this);
+        else if (id == IID_IContextMenu)
+            *out = static_cast<IContextMenu *>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override
+    {
+        return ++refs;
+    }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        auto n = --refs;
+        if (!n)
+            delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE Initialize(PCIDLIST_ABSOLUTE, IDataObject *data, HKEY) override
+    {
+        selection.clear();
+        shown.clear();
+        if (!data)
+            return E_INVALIDARG;
+        FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM medium{};
+        HRESULT hr = data->GetData(&format, &medium);
+        if (FAILED(hr))
+            return hr;
+        try
+        {
+            HDROP drop = medium.tymed == TYMED_HGLOBAL ? static_cast<HDROP>(medium.hGlobal) : nullptr;
+            if (!drop)
+            {
+                ReleaseStgMedium(&medium);
+                return E_INVALIDARG;
+            }
+            UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < count; ++i)
+            {
+                UINT length = DragQueryFileW(drop, i, nullptr, 0);
+                if (!length)
+                {
+                    selection.clear();
+                    break;
+                }
+                std::wstring path(static_cast<size_t>(length) + 1, L'\0');
+                if (DragQueryFileW(drop, i, path.data(), length + 1) != length)
+                {
+                    selection.clear();
+                    break;
+                }
+                path.resize(length);
+                selection.push_back(std::move(path));
+            }
+            ReleaseStgMedium(&medium);
+            return selection.empty() ? E_INVALIDARG : S_OK;
+        }
+        catch (...)
+        {
+            ReleaseStgMedium(&medium);
+            selection.clear();
+            return E_OUTOFMEMORY;
+        }
+    }
+    HRESULT STDMETHODCALLTYPE QueryContextMenu(HMENU menu, UINT pos, UINT first, UINT last,
+                                               UINT flags) override
+    {
+        shown.clear();
+        if ((flags & CMF_DEFAULTONLY) || selection.empty() || first > last)
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+        try
+        {
+            Selection items(selection);
+            for (int i = 0; i < static_cast<int>(_countof(entries)); ++i)
+                if (items.allows(entries[i].mode))
+                    shown.push_back(i);
+            size_t capacity = static_cast<size_t>(last) - first + 1;
+            if (shown.size() > capacity)
+                shown.resize(capacity);
+            if (shown.empty())
+                return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+            HMENU sub = CreatePopupMenu();
+            if (!sub)
+            {
+                shown.clear();
+                return E_OUTOFMEMORY;
+            }
+            for (size_t i = 0; i < shown.size(); ++i)
+            {
+                const auto &entry = entries[shown[i]];
+                auto title = entry.label(selection.size());
+                if (!AppendMenuW(sub, MF_STRING, first + static_cast<UINT>(i), title))
+                {
+                    DestroyMenu(sub);
+                    shown.clear();
+                    return E_FAIL;
+                }
+            }
+            MENUITEMINFOW root{};
+            root.cbSize = sizeof(root);
+            root.fMask = MIIM_SUBMENU | MIIM_STRING;
+            root.hSubMenu = sub;
+            wchar_t text[] = L"DanCoolZip";
+            root.dwTypeData = text;
+            root.hbmpItem = menuIcon();
+            if (root.hbmpItem)
+                root.fMask |= MIIM_BITMAP;
+            if (!InsertMenuItemW(menu, pos, TRUE, &root))
+            {
+                DestroyMenu(sub);
+                shown.clear();
+                return E_FAIL;
+            }
+            return MAKE_HRESULT(SEVERITY_SUCCESS, 0, static_cast<USHORT>(shown.size()));
+        }
+        catch (...)
+        {
+            shown.clear();
+            return E_OUTOFMEMORY;
+        }
+    }
+    HRESULT STDMETHODCALLTYPE InvokeCommand(CMINVOKECOMMANDINFO *info) override
+    {
+        if (!info || info->cbSize < sizeof(CMINVOKECOMMANDINFO))
+            return E_INVALIDARG;
+        try
+        {
+            int index = -1;
+            if (IS_INTRESOURCE(info->lpVerb))
+            {
+                auto offset = LOWORD(info->lpVerb);
+                if (offset >= shown.size())
+                    return E_INVALIDARG;
+                index = shown[offset];
+            }
+            else
+            {
+                const bool unicode =
+                    info->cbSize >= sizeof(CMINVOKECOMMANDINFOEX) && (info->fMask & CMIC_MASK_UNICODE);
+                wchar_t ansiVerb[128]{};
+                if (!unicode &&
+                    !MultiByteToWideChar(CP_ACP, 0, info->lpVerb, -1, ansiVerb, _countof(ansiVerb)))
+                    return E_INVALIDARG;
+                auto verb = unicode ? reinterpret_cast<CMINVOKECOMMANDINFOEX *>(info)->lpVerbW : ansiVerb;
+                if (IS_INTRESOURCE(verb))
+                    return E_INVALIDARG;
+                for (auto i : shown)
+                    if (!_wcsicmp(verb, entries[i].action(selection.size())))
+                    {
+                        index = i;
+                        break;
+                    }
+            }
+            return launch(index, selection);
+        }
+        catch (...)
+        {
+            return E_OUTOFMEMORY;
+        }
+    }
+    HRESULT STDMETHODCALLTYPE GetCommandString(UINT_PTR id, UINT flags, UINT *, LPSTR out, UINT size) override
+    {
+        if (id >= shown.size() || !out || !size)
+            return E_INVALIDARG;
+        const auto &entry = entries[shown[id]];
+        const auto verb = entry.action(selection.size());
+        if (flags == GCS_VERBW)
+            return StringCchCopyW(reinterpret_cast<LPWSTR>(out), size, verb);
+        if (flags == GCS_VERBA)
+        {
+            int n = WideCharToMultiByte(CP_ACP, 0, verb, -1, out, size, nullptr, nullptr);
+            return n ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+        }
+        return E_NOTIMPL;
+    }
+};
 class Factory : public IClassFactory
 {
     std::atomic<ULONG> refs{1};
+    bool classic;
 
   public:
-    Factory()
+    explicit Factory(bool isClassic) : classic(isClassic)
     {
         ++objects;
     }
@@ -458,6 +731,18 @@ class Factory : public IClassFactory
     {
         if (outer)
             return CLASS_E_NOAGGREGATION;
+        if (!out)
+            return E_POINTER;
+        *out = nullptr;
+        if (classic)
+        {
+            auto c = new (std::nothrow) Classic;
+            if (!c)
+                return E_OUTOFMEMORY;
+            auto hr = c->QueryInterface(id, out);
+            c->Release();
+            return hr;
+        }
         auto c = new (std::nothrow) Command(-1);
         if (!c)
             return E_OUTOFMEMORY;
@@ -479,9 +764,9 @@ extern "C" HRESULT __stdcall ShellGetClassObject(REFCLSID cls, REFIID id, void *
     if (!out)
         return E_POINTER;
     *out = nullptr;
-    if (cls != CLSID_Command)
+    if (cls != CLSID_Command && cls != CLSID_Classic)
         return CLASS_E_CLASSNOTAVAILABLE;
-    auto f = new (std::nothrow) Factory;
+    auto f = new (std::nothrow) Factory(cls == CLSID_Classic);
     if (!f)
         return E_OUTOFMEMORY;
     auto hr = f->QueryInterface(id, out);

@@ -6,7 +6,7 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 ## Get started
 
-Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds the optional Windows 11 menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
+Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds multi-selection commands in Explorer and support for Everypane’s quick menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
 The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for protected archives, solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The disc build verifies pinned [CompressionWorkbench](https://github.com/Hawkynt/CompressionWorkbench/tree/fe7920a7bc8f3940093d1d1d155700b2cb6ff450) sources. It links [Hawkynt.Compression.Core](https://www.nuget.org/packages/Hawkynt.Compression.Core/1.0.0.776). Keep the helper binaries, licenses and disc reader source bundle together. Rebuild the ACE and ZPAQ helpers when upgrading from 0.5.1. The current helpers read a supplied password from a private input pipe.
 
@@ -34,15 +34,19 @@ dotnet publish src/DanCoolZip/DanCoolZip.csproj -r win-x64 --self-contained true
 
 Keep the entire output folder together. Start `artifacts/DanCoolZip-win-x64/DanCoolZip.exe`. The app uses [SharpSevenZip](https://www.nuget.org/packages/SharpSevenZip/2.0.137), [7-Zip](https://www.7-zip.org/), [Magick.NET](https://www.nuget.org/packages/Magick.NET-Q8-x64/15.1.2) and [System.IO.Hashing](https://www.nuget.org/packages/System.IO.Hashing/10.0.1).
 
-## Use File Explorer
+## Use File Explorer and Everypane
 
 1. Keep the app in a permanent folder. Choose **Tools → Enable Explorer integration**.
 2. Right-click a file or folder and choose **DanCoolZip**. For the classic menu on Windows 11, use **Show more options** or press **Shift+F10**.
-3. Choose **Create ZIP here** or **Create 7z here** for one-click compression. Choose **Compress with DanCoolZip** to customize the archive. For multiple items, select them together and choose **Send to → DanCoolZip**.
+3. Choose **Create ZIP here** or **Create 7z here** for one item. To combine several files or folders, select them and choose **DanCoolZip → Compress with DanCoolZip**.
 
-The optional [Windows 11 menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer) adds a DanCoolZip submenu for files and folders. Select several archives to test, scan, extract or convert them together. Select a mix of files and folders to compress them.
+The classic menu uses `DanCoolZip.Shell.dll` on a local fixed drive. Select several archives to extract, test, scan or convert them together. Builds without this extension provide a basic single-item menu. **Send to → DanCoolZip** also accepts multiple items.
 
-The personal build registers an [unsigned development package](https://learn.microsoft.com/en-us/windows/apps/develop/testing/loose-file-registration) from a local folder when Developer Mode is already enabled. It leaves Windows security settings and your menu preference unchanged. If the extension is unavailable, the classic submenu still works.
+In Everypane for Windows, open **Settings → Right-click menu…** and enable **DanCoolZip**. If Everypane was already running during registration, reopen it to reload its list of extensions. The quick menu and **More Windows options** use the same commands for local files and folders.
+
+The optional [Windows 11 menu](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/integrate-packaged-app-with-file-explorer) uses the same action list. If Windows always shows the classic menu, the modern extension steps aside to avoid a duplicate submenu.
+
+The personal build registers an [unsigned development package](https://learn.microsoft.com/en-us/windows/apps/develop/testing/loose-file-registration) from a local folder when Developer Mode is already enabled. It leaves Windows security settings and your menu preference unchanged. The classic extension works without Developer Mode.
 
 To name archives automatically, choose **Tools → Settings → Custom archive filename**. Then right-click a file or folder and choose **DanCoolZip → Compress with custom name**. The default `${NAME}_%Y%m%d.zip` uses the source name and today's date. Use `%y` for a two-digit year and `%H%M%S` for the time. Existing files keep their names. DanCoolZip numbers new copies.
 

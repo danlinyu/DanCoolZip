@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix='dancoolzip-shell-', dir=base) as folder
     work = Path(folder)
     for name in ('Command.cpp', 'test.cpp'):
         shutil.copyfile(root / name, work / name)
+    (work / 'DanCoolZip.ico').write_bytes(ico)
+    (work / 'Shell.rc').write_text('101 ICON "DanCoolZip.ico"\n')
     (work / 'Extensions.inc').write_text(', '.join(f'L"{s}"' for s in extensions))
     (work / 'Shell.def').write_text('EXPORTS\n DllGetClassObject=ShellGetClassObject PRIVATE\n DllCanUnloadNow=ShellCanUnloadNow PRIVATE\n')
     script = r'''@echo off
@@ -44,7 +46,8 @@ set "DIR="
 for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "DIR=%%i"
 if not defined DIR exit /b 1
 call "%DIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD Command.cpp /link /def:Shell.def /out:DanCoolZip.Shell.dll || exit /b 1
+rc /nologo Shell.rc || exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /WX /O2 /MT /LD Command.cpp Shell.res /link /def:Shell.def /out:DanCoolZip.Shell.dll || exit /b 1
 cl /nologo /std:c++17 /EHsc /MT test.cpp /Fe:test.exe || exit /b 1
 test.exe "%CD%\DanCoolZip.Shell.dll"
 exit /b %errorlevel%

@@ -14,8 +14,14 @@ static partial class Program
     static int checks;
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args is ["--registration-only"])
+        {
+            Registration();
+            Console.WriteLine($"{checks} registration checks passed");
+            return 0;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         foreach (var name in new[] { "Theme", "Artwork" })
             app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"/DanCoolZip;component/{name}.xaml", UriKind.Relative) });

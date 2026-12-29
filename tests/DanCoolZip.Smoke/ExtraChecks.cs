@@ -26,6 +26,38 @@ static partial class Program
                 Check(caps?.GetValue(".bh") as string == "DanCoolZip.Archive", "BlakHole available in Open With");
             using (var command = root.OpenSubKey(@"Software\Classes\*\shell\DanCoolZip\shell\10JoinFile\command"))
                 Check(command?.GetValue("") as string == $"\"{exe}\" --join-file \"%1\"", "Explorer join command");
+            var folder = Directory.CreateTempSubdirectory("dcz-menu-");
+            try
+            {
+                var localExe = Path.Combine(folder.FullName, "DanCoolZip.exe");
+                var library = Path.Combine(folder.FullName, "DanCoolZip.Shell.dll");
+                File.WriteAllBytes(library, []);
+                const string files = @"Software\Classes\*\shellex\ContextMenuHandlers\DanCoolZip";
+                const string folders = @"Software\Classes\Directory\shellex\ContextMenuHandlers\DanCoolZip";
+                string? Read(string key, string value = "")
+                {
+                    using var sub = root.OpenSubKey(key);
+                    return sub?.GetValue(value) as string;
+                }
+                ExplorerIntegration.Install(root, localExe);
+                ExplorerIntegration.Install(root, localExe);
+                var id = Read(files);
+                var server = $@"Software\Classes\CLSID\{id}\InprocServer32";
+                Check(Guid.TryParse(id, out _) && Read(folders) == id && Read(server) == library &&
+                    Read(server, "ThreadingModel") == "Apartment" && ExplorerIntegration.IsInstalled(root, localExe),
+                    "Explorer and Everypane share one file and folder handler");
+                Check(Read(@"Software\Classes\*\shell\DanCoolZip", "MUIVerb") == null &&
+                    Read(@"Software\Classes\Directory\shell\DanCoolZip", "MUIVerb") == null,
+                    "Upgrading removes both old submenus");
+                ExplorerIntegration.Install(root, exe);
+                Check(Read(files) == null && Read(folders) == null && Read(server) == null &&
+                    ExplorerIntegration.IsInstalled(root, exe), "Builds without a shell DLL restore the static menu");
+                ExplorerIntegration.Install(root, localExe);
+                ExplorerIntegration.Remove(root);
+                Check(Read(files) == null && Read(folders) == null && Read(server) == null,
+                    "Unregister removes the handler and both menu entries");
+            }
+            finally { folder.Delete(true); }
             ExplorerIntegration.Remove(root);
             ExplorerIntegration.Remove(root);
             Check(!ExplorerIntegration.IsInstalled(root, exe), "Explorer integration removed");

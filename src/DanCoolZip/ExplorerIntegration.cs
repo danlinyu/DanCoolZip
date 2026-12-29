@@ -11,6 +11,14 @@ internal static class ExplorerIntegration
     private const string Capabilities = @"Software\DanCoolZip\Capabilities";
     private const string Registered = @"Software\RegisteredApplications";
     private const string Classes = @"Software\Classes\";
+    private const string MenuClass = "{B6634C9A-51F3-41C4-A829-9E3538EDF763}";
+    private const string MenuServer = Classes + @"CLSID\" + MenuClass;
+    private static readonly string[] StaticMenus = [Classes + @"*\shell\DanCoolZip", Classes + @"Directory\shell\DanCoolZip"];
+    private static readonly string[] Handlers =
+    [
+        Classes + @"*\shellex\ContextMenuHandlers\DanCoolZip",
+        Classes + @"Directory\shellex\ContextMenuHandlers\DanCoolZip"
+    ];
     private static string[] Extensions => ArchiveFormats.Extensions;
 
     internal static string? Install(string exePath)
@@ -60,16 +68,35 @@ internal static class ExplorerIntegration
     // root is HKCU in production; tests can supply a temporary key instead.
     internal static void Install(RegistryKey root, string exePath)
     {
-        foreach (var entry in RegistryPlan(exePath))
+        var library = MenuLibrary(exePath);
+        foreach (var entry in RegistryPlan(exePath, library))
         {
             using var key = root.CreateSubKey(entry.Path);
             key.SetValue(entry.Name, entry.Value, RegistryValueKind.String);
         }
+        // Explorer combines both registrations for multiple items. Keep just one.
+        RemoveMenu(root, handler: library == null);
+    }
+
+    private static string? MenuLibrary(string exePath)
+    {
+        if (!Environment.Is64BitProcess || !Path.IsPathFullyQualified(exePath) ||
+            exePath.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(exePath)!).DriveType != DriveType.Fixed)
+            return null;
+        var dll = Path.Combine(Path.GetDirectoryName(exePath)!, "DanCoolZip.Shell.dll");
+        return File.Exists(dll) ? dll : null;
+    }
+
+    private static void RemoveMenu(RegistryKey root, bool handler)
+    {
+        foreach (var key in handler ? Handlers : StaticMenus)
+            root.DeleteSubKeyTree(key, false);
+        if (handler) root.DeleteSubKeyTree(MenuServer, false);
     }
 
     internal static bool IsInstalled(RegistryKey root, string exePath)
     {
-        foreach (var entry in RegistryPlan(exePath))
+        foreach (var entry in RegistryPlan(exePath, MenuLibrary(exePath)))
         {
             using var key = root.OpenSubKey(entry.Path);
             if (key?.GetValue(entry.Name) is not string value || value != entry.Value)
@@ -80,7 +107,9 @@ internal static class ExplorerIntegration
 
     internal static void Remove(RegistryKey root)
     {
-        foreach (var path in new[] { Classes + @"*\shell\DanCoolZip", Classes + @"Directory\shell\DanCoolZip", Classes + ProgId, @"Software\DanCoolZip\Capabilities" })
+        RemoveMenu(root, handler: true);
+        RemoveMenu(root, handler: false);
+        foreach (var path in new[] { Classes + ProgId, Capabilities })
             root.DeleteSubKeyTree(path, false);
         using (var registered = root.OpenSubKey(Registered, true))
             registered?.DeleteValue("DanCoolZip", false);
@@ -91,7 +120,7 @@ internal static class ExplorerIntegration
         }
     }
 
-    internal static IReadOnlyList<(string Path, string Name, string Value)> RegistryPlan(string exePath)
+    internal static IReadOnlyList<(string Path, string Name, string Value)> RegistryPlan(string exePath, string? library = null)
     {
         if (string.IsNullOrWhiteSpace(exePath) || !Path.IsPathFullyQualified(exePath) || exePath.Contains('"'))
             throw new ArgumentException("An absolute executable path without quotes is required.", nameof(exePath));
@@ -99,9 +128,8 @@ internal static class ExplorerIntegration
         void Add(string path, string name, string value) => entries.Add((path, name, value));
         string Command(string action) => $"\"{exePath}\" {action} \"%1\"";
         var archiveFilter = string.Join(" OR ", Extensions.Select(e => $"System.FileExtension:=\"{e}\""));
-        void Menu(string target, bool folder)
+        void Menu(string menu, bool folder)
         {
-            var menu = Classes + target + @"\shell\DanCoolZip";
             Add(menu, "MUIVerb", "DanCoolZip");
             Add(menu, "Icon", $"\"{exePath}\",0");
             Add(menu, "SubCommands", "");
@@ -128,8 +156,18 @@ internal static class ExplorerIntegration
             Verb("09SplitFile", "Split file", "--split-file");
             Verb("10JoinFile", "Join parts", "--join-file", "System.FileExtension:=\".001\"");
         }
-        Menu("*", false);
-        Menu("Directory", true);
+        if (library != null)
+        {
+            Add(MenuServer, "", "DanCoolZip");
+            Add(MenuServer + @"\InprocServer32", "", library);
+            Add(MenuServer + @"\InprocServer32", "ThreadingModel", "Apartment");
+            foreach (var key in Handlers) Add(key, "", MenuClass);
+        }
+        else
+        {
+            Menu(StaticMenus[0], false);
+            Menu(StaticMenus[1], true);
+        }
         Add(Classes + ProgId, "", "DanCoolZip archive");
         Add(Classes + ProgId + @"\DefaultIcon", "", $"\"{exePath}\",0");
         Add(Classes + ProgId + @"\shell\open\command", "", Command("--open"));
