@@ -31,6 +31,8 @@ std::wstring sizeText(const PreviewEntry &entry)
         return L"Folder";
     if (!entry.sizeKnown || entry.size > INT64_MAX)
         return L"\u2014";
+    if (entry.size == 1)
+        return L"1 byte";
     wchar_t text[64]{};
     StrFormatByteSizeW(static_cast<LONGLONG>(entry.size), text, ARRAYSIZE(text));
     return text;
