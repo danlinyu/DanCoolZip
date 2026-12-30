@@ -7,6 +7,9 @@
     <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../DanCoolZip.Native/bin/DanCoolZip.Native.dll" Condition="Exists('../DanCoolZip.Native/bin/DanCoolZip.Native.dll')"
+          Link="DanCoolZip.Native.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../DanCoolZip.Native/bin/*.txt" Link="licenses/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="DiscUtils.Iso9660" Version="0.16.13" />
     <PackageReference Include="Hst.Compression" Version="1.0.104" GeneratePathProperty="true" />
     <None Include="$(PkgHst_Compression)/license.txt" Link="licenses/Hst.Compression.txt" CopyToOutputDirectory="PreserveNewest" />

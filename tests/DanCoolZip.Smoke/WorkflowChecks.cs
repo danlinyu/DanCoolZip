@@ -48,7 +48,7 @@ static partial class Program
         create.Protect.IsChecked = false;
         create.Preset.SelectedIndex = (int)CompressionPreset.Balanced;
         Check(create.Kind == ArchiveKind.TarZstd && create.Level == PackingLevel.Normal && !create.Protect.IsEnabled &&
-            !create.Split.IsEnabled && create.Threads.IsEnabled, "Balanced chooses Zstandard level 3");
+            !create.Split.IsEnabled && create.Threads.IsEnabled, "Balanced chooses Zstandard at Normal compression");
         await Capture(create, "create-balanced");
         create.Preset.SelectedIndex = (int)CompressionPreset.Maximum;
         Check(create.Kind == ArchiveKind.SevenZip && create.Level == PackingLevel.Maximum && create.SolidMode == true &&

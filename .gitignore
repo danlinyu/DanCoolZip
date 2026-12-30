@@ -10,3 +10,4 @@ artifacts/
 TestResults/
 
 /src/DanCoolZip.Egg/target/
+__pycache__/

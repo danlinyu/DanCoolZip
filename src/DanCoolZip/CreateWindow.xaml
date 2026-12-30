@@ -46,7 +46,7 @@
                     <ComboBox x:Name="Preset" Height="34" VerticalContentAlignment="Center" SelectionChanged="PresetChanged" AutomationProperties.Name="Compression preset">
                         <ComboBoxItem Content="Custom" ToolTip="Choose the format and compression level."/>
                         <ComboBoxItem Content="Fast" ToolTip="Create an ordinary ZIP using parallel DEFLATE."/>
-                        <ComboBoxItem Content="Balanced" ToolTip="Use Zstandard level 3 for a compressed TAR archive."/>
+                        <ComboBoxItem Content="Balanced" ToolTip="Use Zstandard to compress a TAR archive."/>
                         <ComboBoxItem Content="Maximum" ToolTip="Use solid 7z with LZMA2 for smaller archives."/>
                         <ComboBoxItem Content="Smart" ToolTip="Sample the input to choose Fast or Balanced."/>
                     </ComboBox>

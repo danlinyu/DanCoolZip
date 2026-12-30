@@ -267,6 +267,9 @@ public static partial class ArchiveEngine
         EnsureUnchanged(archive);
         destination = Path.GetFullPath(destination);
         if (!Directory.Exists(destination)) throw new DirectoryNotFoundException(destination);
+        if (ids == null && (!smart || archive.Items.Count > 1) && !preserveTree && string.IsNullOrEmpty(password) &&
+            NativeArchive.Extract(archive, destination, progress, token) is { } extracted)
+            return extracted;
         var wanted = ids?.ToHashSet();
         var selected = wanted == null ? archive.Items : archive.Items.Where(x => wanted.Contains(x.Id)).ToArray();
         if (selected.Count == 0 || (wanted != null && selected.Count != wanted.Count))

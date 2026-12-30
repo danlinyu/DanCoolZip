@@ -8,6 +8,8 @@ See the [format and workflow comparison](COMPATIBILITY.md) before switching your
 
 Use the .NET 10 SDK on Windows x64. For all readers, build the five optional helpers before building the app. The sixth helper adds Explorer previews, multi-selection commands and support for Everypane’s quick menu. The helpers require Python 3 and Visual Studio C++ x64 build tools. ACE and EGG also require the stable Windows MSVC Rust toolchain.
 
+For faster ZIP and TAR.ZST operations, also build the optional native engine with Windows Python 3.12 or later. Install the Visual Studio C++ CMake tools with the x64 compiler. The script verifies pinned sources for [zlib-ng](https://github.com/zlib-ng/zlib-ng), [libdeflate](https://github.com/ebiggers/libdeflate) and [Zstandard](https://github.com/facebook/zstd). A self-contained win-x64 publish includes a launcher that handles supported command-line operations without starting the desktop runtime.
+
 The scripts check pinned [ZPAQ](https://mattmahoney.net/dc/zpaq.html) and [unarc-rs](https://crates.io/crates/unarc-rs/0.8.1) downloads. The main ACE reader uses three Rust compression modules. The extended reader uses [acefile](https://pypi.org/project/acefile/0.6.14/) for protected archives, solid archives and additional filters. Build it with 64-bit Windows Python 3.14. It uses a temporary virtual environment. The EGG build uses Cargo.lock for [unegg](https://docs.rs/unegg/0.3.0/) and [unalz](https://docs.rs/unalz/0.3.0/). The disc build verifies pinned [CompressionWorkbench](https://github.com/Hawkynt/CompressionWorkbench/tree/fe7920a7bc8f3940093d1d1d155700b2cb6ff450) sources. It links [Hawkynt.Compression.Core](https://www.nuget.org/packages/Hawkynt.Compression.Core/1.0.0.776). Keep the helper binaries, licenses and disc reader source bundle together. Rebuild the ACE and ZPAQ helpers when upgrading from 0.5.1. The current helpers read a supplied password from a private input pipe.
 
 ```powershell
@@ -17,6 +19,7 @@ python src/DanCoolZip.Ace/build_filters.py
 python src/DanCoolZip.Egg/build.py
 python src/DanCoolZip.Disc/build.py
 python src/DanCoolZip.Shell/build.py
+python src/DanCoolZip.Native/build.py
 ```
 
 Build and start the app from the repository root in PowerShell.
@@ -69,7 +72,7 @@ In **New archive**, choose a **Preset**. Check the format beside it before choos
 | Preset | Output | When to use it |
 | --- | --- | --- |
 | Fast | ZIP | Share an ordinary ZIP. DanCoolZip compresses files and large blocks in parallel with DEFLATE. |
-| Balanced | TAR.ZST | Back up a folder with Zstandard level 3. Use a compatible reader. This format cannot encrypt or split the archive. |
+| Balanced | TAR.ZST | Back up a folder with Zstandard. Use a compatible reader. This format cannot encrypt or split the archive. |
 | Maximum | 7z | Compress files together with LZMA2. This can take more time and memory. |
 | Smart | ZIP or TAR.ZST | Let DanCoolZip sample your files and show the chosen format. Choose Fast for guaranteed ZIP compatibility. |
 
@@ -79,7 +82,9 @@ In **Custom**, choose ZIP, 7z, ZIPX, self-extracting EXE, TAR, TGZ, TBZ2, TXZ, T
 
 For **BH (BlakHole)**, choose **Normal** for compatibility with Bandizip. **Maximum** writes BZip2 when it saves space. Bandizip 8.3.0.1 reported CRC errors on method 12 files from PowerArchiver and DanCoolZip. Choose ZIP or 7z to protect a new archive with a password.
 
-Fast ZIP stores small files if compressing them would increase their size. For large files it samples the beginning, middle and end before deciding. Protected ZIP uses the AES writer. Large ZIP64 jobs use a streaming writer. Close editors before archiving important work.
+Fast ZIP uses parallel DEFLATE. The native writer reuses the previous 32 KiB at block boundaries and stores a file if compression would make it larger. For a smaller ZIP, try **Custom → ZIP → Normal**. Protected ZIP uses the AES writer. Large ZIP64 jobs use a streaming writer. Close editors before archiving important work.
+
+The native engine handles up to 16,000 entries and 512 MiB of input or expanded data, including TAR headers. It needs at least 2 GiB of free memory. Balanced samples each 8 MiB frame to choose a Zstandard level. Each frame has its own checksum. Readers must support concatenated frames. For ZIP, full extraction reads the directory once and checks each restored file's length and CRC. Larger jobs, partial selections, downloaded archives with Windows zone information and unsupported layouts use the general engine.
 
 When extracting multiple files from a solid 7z archive, DanCoolZip can decode the data once. It checks each file's size and checksum. Encrypted, split or unsupported archives use the standard reader.
 
@@ -207,6 +212,7 @@ Build the solution first. Run the desktop checks in a Windows desktop session. T
 ```powershell
 dotnet test tests/DanCoolZip.Tests -c Release --no-build
 dotnet run --project tests/DanCoolZip.Smoke -c Release --no-build
+python tests/native_workflows.py artifacts/DanCoolZip-win-x64/DanCoolZip.exe
 dotnet format DanCoolZip.slnx --verify-no-changes --no-restore
 ```
 

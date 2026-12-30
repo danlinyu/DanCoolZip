@@ -13,7 +13,7 @@ DanCoolZip writes 15 formats. A separate 7-Zip installation extracted matching b
 | ZIPX | XZ method 95 for files. Choose ZIP or 7z for 4 GiB or more or 65,535 entries or more |
 | EXE | A Windows self-extractor with a 7z payload and no post-extraction command |
 | TAR | An uncompressed file tree |
-| TAR.ZST | A TAR stream compressed with Zstandard and a frame checksum. Fast uses level 1, Normal uses 3 and Maximum uses 19 |
+| TAR.ZST | A TAR stream with checksummed Zstandard frames. Fast uses level 1 and Maximum uses 19. Native Normal selects level 1, 3 or 5 per frame. Streaming Normal uses 3 |
 | TGZ, TBZ2, TXZ | A TAR compressed with gzip, bzip2 or XZ |
 | LZH | Level 0 headers, LH7 compression or stored files. ASCII paths up to 230 characters and files below 4 GiB |
 | ISO | ISO 9660 with Joliet names |

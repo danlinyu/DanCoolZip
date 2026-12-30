@@ -47,6 +47,8 @@ public static partial class ArchiveEngine
         var destinationParent = Path.GetDirectoryName(destination)!;
         if (!Directory.Exists(destinationParent))
             throw new DirectoryNotFoundException(destinationParent);
+        if (string.IsNullOrEmpty(password) && NativeArchive.Create(destination, inputs, kind, level, progress, token, threads))
+            return;
 
         var entries = new List<CreationEntry>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
